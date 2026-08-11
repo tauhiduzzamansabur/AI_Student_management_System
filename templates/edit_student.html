@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Edit Student</title>
+
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.7/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+
+<body>
+
+<div class="container mt-5">
+
+    <h2 class="mb-4">
+        Edit Student
+    </h2>
+
+    {% if error_message %}
+        <div class="alert alert-danger">{{ error_message }}</div>
+    {% endif %}
+
+    <form method="POST" action="{% url 'edit_student' student.id %}">
+        {% csrf_token %}
+
+        <div class="mb-3">
+
+            <label class="form-label">
+                Student ID
+            </label>
+
+            <input
+                type="text"
+                name="student_id"
+                class="form-control"
+                value="{{ student.student_id }}"
+            >
+
+        </div>
+
+        <div class="mb-3">
+
+            <label class="form-label">
+                Full Name
+            </label>
+
+            <input
+                type="text"
+                name="full_name"
+                class="form-control"
+                value="{{ student.full_name }}"
+            >
+
+        </div>
+
+        <div class="mb-3">
+
+            <label class="form-label">
+                Email
+            </label>
+
+            <input
+                type="email"
+                name="email"
+                class="form-control"
+                value="{{ student.email }}"
+            >
+
+        </div>
+
+        <div class="mb-3">
+
+            <label class="form-label">
+                Phone
+            </label>
+
+            <input
+                type="text"
+                name="phone"
+                class="form-control"
+                value="{{ student.phone }}"
+                pattern="[0-9]+"
+                inputmode="numeric"
+            >
+            {% if phone_error %}
+                <div class="text-danger small mt-1">Phone number must be at least 11 digits.</div>
+            {% endif %}
+
+        </div>
+
+        <div class="mb-3">
+
+            <label class="form-label">
+                Department
+            </label>
+
+            <input
+                type="text"
+                name="department"
+                class="form-control"
+                value="{{ student.department }}"
+            >
+
+        </div>
+
+        <div class="mb-3">
+
+            <label class="form-label">
+                Semester
+            </label>
+
+            <input
+                type="text"
+                name="semester"
+                class="form-control"
+                value="{{ student.semester }}"
+            >
+
+        </div>
+
+
+
+
+        <button type="submit" class="btn btn-success">
+            Save Changes
+        </button>
+
+    </form>
+
+</div>
+
+</body>
+
+</html>

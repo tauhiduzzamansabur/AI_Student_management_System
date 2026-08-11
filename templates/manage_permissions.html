@@ -1,0 +1,104 @@
+{% extends 'base.html' %}
+
+{% block title %}Manage Course Permissions{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2 class="fw-bold mb-1">Manage Course Permissions</h2>
+            <p class="text-muted mb-0">Assign course add/change/delete/view permissions to groups.</p>
+        </div>
+        <a href="{% url 'manage_courses' %}" class="btn btn-outline-secondary">Back to Courses</a>
+    </div>
+
+    <div class="card p-4">
+        <form method="post">
+            {% csrf_token %}
+            <div class="row g-3 align-items-end">
+                <div class="col-md-4">
+                    <label class="form-label">Search Groups</label>
+                    <input id="groupSearch" class="form-control" placeholder="Search groups by name">
+                    <label class="form-label mt-2">Select Group</label>
+                    <select id="groupSelect" name="group_id" class="form-select" required size="6">
+                        <option value="">-- Select group --</option>
+                        {% for g in groups %}
+                        <option value="{{ g.id }}">{{ g.name }}</option>
+                        {% endfor %}
+                    </select>
+                    <div class="d-flex justify-content-between mt-2">
+                        <button type="button" id="groupPrev" class="btn btn-sm btn-outline-secondary">Prev</button>
+                        <div id="groupPageInfo" class="text-muted small align-self-center">Page 1</div>
+                        <button type="button" id="groupNext" class="btn btn-sm btn-outline-secondary">Next</button>
+                    </div>
+                </div>
+                <div class="col-md-8">
+                    <label class="form-label">Permissions</label>
+                    <div id="permContainer" class="d-flex gap-3">
+                        {% for p in perms %}
+                        <div class="form-check">
+                            <input class="form-check-input perm-checkbox" type="checkbox" name="perms" value="{{ p.codename }}" id="perm_{{ forloop.counter }}">
+                            <label class="form-check-label" for="perm_{{ forloop.counter }}">{{ p.name }}</label>
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+                <div class="col-12">
+                    <button type="submit" class="btn btn-primary">Save Permissions</button>
+                </div>
+            </div>
+        </form>
+        <script>
+        (function(){
+            var pageSize = 10;
+            var allOptions = [];
+            $('#groupSelect option').each(function(){
+                var $opt = $(this);
+                allOptions.push({id: $opt.val(), name: $opt.text()});
+            });
+            var filtered = allOptions.slice();
+            var page = 0;
+
+            function renderPage(){
+                var $sel = $('#groupSelect');
+                $sel.empty();
+                var start = page * pageSize;
+                var end = Math.min(start + pageSize, filtered.length);
+                if(filtered.length === 0){
+                    $sel.append($('<option>').val('').text('-- No groups --'));
+                } else {
+                    for(var i=start;i<end;i++){
+                        $sel.append($('<option>').val(filtered[i].id).text(filtered[i].name));
+                    }
+                }
+                $('#groupPageInfo').text('Page ' + (page+1) + ' of ' + Math.max(1, Math.ceil(filtered.length / pageSize)));
+            }
+
+            $('#groupSearch').on('input', function(){
+                var q = $(this).val().toLowerCase().trim();
+                filtered = allOptions.filter(function(it){ return it.name.toLowerCase().indexOf(q) !== -1; });
+                page = 0;
+                renderPage();
+            });
+
+            $('#groupPrev').on('click', function(){ if(page>0){ page--; renderPage(); }});
+            $('#groupNext').on('click', function(){ if((page+1)*pageSize < filtered.length){ page++; renderPage(); }});
+
+            renderPage();
+
+            // when selection changes, fetch group's perms and pre-check
+            $('#groupSelect').on('change', function(){
+                var gid = $(this).val();
+                if(!gid) return;
+                $.get("{% url 'group_course_perms' 0 %}".replace('/0/', '/' + gid + '/'), function(data){
+                    $('.perm-checkbox').prop('checked', false);
+                    if(data && data.perms){
+                        data.perms.forEach(function(c){ $('.perm-checkbox[value="'+c+'"]').prop('checked', true); });
+                    }
+                });
+            });
+        })();
+        </script>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,61 @@
+{% extends 'base.html' %}
+
+{% block title %}Add Student{% endblock %}
+
+{% block content %}
+<div class="container mt-5">
+    <h2 class="text-center mb-4">Add New Student</h2>
+
+    {% if error_message %}
+        <div class="alert alert-danger">{{ error_message }}</div>
+    {% endif %}
+
+    <form method="POST" action="{% url 'add_student' %}">
+        {% csrf_token %}
+        <div class="mb-3">
+            <label class="form-label">Student ID</label>
+            <input type="text" name="student_id" class="form-control" required value="{{ student_id }}">
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">Full Name</label>
+            <input type="text" name="full_name" class="form-control" required value="{{ full_name }}">
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">Email</label>
+            <input type="email" name="email" class="form-control" required value="{{ email }}">
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">Phone</label>
+            <input type="text" name="phone" class="form-control" pattern="[0-9]+" inputmode="numeric" required value="{{ phone }}">
+            {% if phone_error %}
+                <div class="text-danger small mt-1">{{ phone_error }}</div>
+            {% endif %}
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">Date of Birth</label>
+            <input type="date" name="date_of_birth" class="form-control" required>
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">Department</label>
+            <input type="text" name="department" class="form-control" required>
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">Semester</label>
+            <input type="number" name="semester" class="form-control" required>
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">Admission Date</label>
+            <input type="date" name="admission_date" class="form-control" required>
+        </div>
+
+        <button type="submit" class="btn btn-success">Add Student</button>
+    </form>
+</div>
+{% endblock %}

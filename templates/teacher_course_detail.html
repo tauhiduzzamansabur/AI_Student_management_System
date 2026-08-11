@@ -1,0 +1,153 @@
+{% extends 'base.html' %}
+
+{% block title %}Course Overview{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2 class="fw-bold mb-1">{{ course.code }} - {{ course.title }}</h2>
+            <p class="text-muted mb-0">Section {{ course.section|default:'N/A' }} • {{ course.department }}</p>
+        </div>
+        <a href="{% url 'home' %}" class="btn btn-outline-secondary">Back to Dashboard</a>
+    </div>
+
+    <div class="card shadow-sm p-4 mb-4">
+        <h5 class="mb-3">Enrolled Students</h5>
+        <div class="table-responsive">
+            <table class="table table-striped align-middle">
+                <thead>
+                    <tr><th>Student</th><th>Student ID</th><th>Semester</th></tr>
+                </thead>
+                <tbody>
+                    {% for student in students %}
+                    <tr>
+                        <td>{{ student.full_name }}</td>
+                        <td>{{ student.student_id }}</td>
+                        <td>{{ student.semester }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="3" class="text-center text-muted">No students enrolled yet.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card shadow-sm p-4 mb-4">
+        <h5 class="mb-3">Attendance Records</h5>
+        <div class="table-responsive">
+            <table class="table table-striped align-middle">
+                <thead>
+                    <tr><th>Student</th><th>Date</th><th>Status</th><th>Remarks</th></tr>
+                </thead>
+                <tbody>
+                    {% for record in attendance_records %}
+                    <tr>
+                        <td>{{ record.student.full_name }}</td>
+                        <td>{{ record.date }}</td>
+                        <td>{% if record.present %}Present{% else %}Absent{% endif %}</td>
+                        <td>{{ record.remarks }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="4" class="text-center text-muted">No attendance data yet.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card shadow-sm p-4 mb-4">
+        <h5 class="mb-3">Assignment Marks</h5>
+        <div class="table-responsive">
+            <table class="table table-striped align-middle">
+                <thead>
+                    <tr><th>Student</th><th>Assignment</th><th>Score</th><th>Max Score</th><th>Deadline</th></tr>
+                </thead>
+                <tbody>
+                    {% for grade in assignment_grades %}
+                    <tr>
+                        <td>{{ grade.student.full_name }}</td>
+                        <td>{{ grade.assignment_name }}</td>
+                        <td>{{ grade.score }}</td>
+                        <td>{{ grade.max_score }}</td>
+                        <td>{{ grade.due_date }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="5" class="text-center text-muted">No assignment marks yet.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card shadow-sm p-4 mb-4">
+        <h5 class="mb-3">Exam Results</h5>
+        <div class="table-responsive">
+            <table class="table table-striped align-middle">
+                <thead>
+                    <tr><th>Student</th><th>Exam Type</th><th>Marks</th><th>Grade</th></tr>
+                </thead>
+                <tbody>
+                    {% for result in exam_results %}
+                    <tr>
+                        <td>{{ result.student.full_name }}</td>
+                        <td>{{ result.get_exam_type_display }}</td>
+                        <td>{{ result.marks_obtained }}/{{ result.total_marks }}</td>
+                        <td>{{ result.grade_letter }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="4" class="text-center text-muted">No exam results yet.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card shadow-sm p-4 mb-4">
+        <h5 class="mb-3">Assignments</h5>
+        <div class="table-responsive">
+            <table class="table table-striped align-middle">
+                <thead>
+                    <tr><th>Title</th><th>Description</th><th>Due Date</th></tr>
+                </thead>
+                <tbody>
+                    {% for assignment in assignments %}
+                    <tr>
+                        <td>{{ assignment.title }}</td>
+                        <td>{{ assignment.description }}</td>
+                        <td>{{ assignment.due_date }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="3" class="text-center text-muted">No assignments created yet.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card shadow-sm p-4">
+        <h5 class="mb-3">Student Submissions</h5>
+        <div class="table-responsive">
+            <table class="table table-striped align-middle">
+                <thead>
+                    <tr><th>Student</th><th>Assignment</th><th>Type</th><th>Title</th><th>File</th></tr>
+                </thead>
+                <tbody>
+                    {% for submission in submissions %}
+                    <tr>
+                        <td>{{ submission.student.full_name }}</td>
+                        <td>{% if submission.assignment %}{{ submission.assignment.title }}{% else %}N/A{% endif %}</td>
+                        <td>{{ submission.get_submission_type_display }}</td>
+                        <td>{{ submission.title }}</td>
+                        <td>{% if submission.uploaded_file %}<a href="{{ submission.uploaded_file.url }}" target="_blank">Download</a>{% else %}N/A{% endif %}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="5" class="text-center text-muted">No submissions yet.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

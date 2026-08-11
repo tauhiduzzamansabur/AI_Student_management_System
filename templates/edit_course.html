@@ -1,0 +1,49 @@
+{% extends 'base.html' %}
+
+{% block title %}Edit Course{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2 class="fw-bold mb-1">Edit Course</h2>
+            <p class="text-muted mb-0">Modify course details.</p>
+        </div>
+        <a href="{% url 'manage_courses' %}" class="btn btn-outline-secondary">Back</a>
+    </div>
+
+    <div class="card shadow-sm p-4 mb-4">
+        <form method="post" class="row g-3">
+            {% csrf_token %}
+            <div class="col-md-3">
+                <label class="form-label">Course Code</label>
+                <input type="text" name="code" class="form-control" value="{{ course.code }}" required>
+            </div>
+            <div class="col-md-4">
+                <label class="form-label">Course Name</label>
+                <input type="text" name="title" class="form-control" value="{{ course.title }}" required>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Department</label>
+                <input type="text" name="department" class="form-control" value="{{ course.department }}" required>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label">Section</label>
+                <input type="text" name="section" class="form-control" value="{{ course.section }}">
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Assigned Teacher</label>
+                <select name="teacher_id" class="form-select">
+                    <option value="">-- Select teacher --</option>
+                    {% for teacher in teachers %}
+                    <option value="{{ teacher.id }}" {% if course.teacher and course.teacher.id == teacher.id %}selected{% endif %}>{{ teacher.full_name }} ({{ teacher.department }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-12">
+                <button type="submit" class="btn btn-success">Save Changes</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

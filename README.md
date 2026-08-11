@@ -1,1 +1,1 @@
-# AI_Student_management_System
+# AI_Student_Management_System

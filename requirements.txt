@@ -1,0 +1,4 @@
+Django==6.0.6
+celery>=5.2,<6
+redis>=5.0,<6
+django-redis>=5.0,<6

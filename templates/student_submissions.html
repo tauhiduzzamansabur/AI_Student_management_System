@@ -1,0 +1,97 @@
+{% extends 'base.html' %}
+
+{% block title %}Student Submissions{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2 class="fw-bold mb-1">Submit Your Work</h2>
+            <p class="text-muted mb-0">Upload assignment files or answer sheets for your enrolled courses.</p>
+        </div>
+        <a href="{% url 'home' %}" class="btn btn-outline-secondary">Back to Dashboard</a>
+    </div>
+
+    <!-- Submission Form -->
+    <div class="card shadow-sm p-4 mb-4">
+        {% if courses|length > 0 %}
+        <form method="post" enctype="multipart/form-data" class="row g-3">
+            {% csrf_token %}
+            <div class="col-md-4">
+                <label class="form-label">Course</label>
+                <select name="course_id" class="form-select" required>
+                    <option value="">Select course</option>
+                    {% for course in courses %}
+                        <option value="{{ course.id }}">{{ course.code }} - {{ course.title }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Type</label>
+                <select name="submission_type" class="form-select">
+                    <option value="assignment">Assignment</option>
+                    <option value="answer_sheet">Answer Sheet</option>
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Assignment</label>
+                <select name="assignment_id" class="form-select">
+                    <option value="">Optional</option>
+                    {% for assignment in assignments %}
+                        <option value="{{ assignment.id }}">{{ assignment.course.code }} - {{ assignment.title }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Title</label>
+                <input type="text" name="title" class="form-control" placeholder="Assignment title" required>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label">File</label>
+                <input type="file" name="uploaded_file" class="form-control" required>
+            </div>
+            <div class="col-12">
+                <button type="submit" class="btn btn-success">Upload Submission</button>
+            </div>
+        </form>
+        {% else %}
+        <div class="alert alert-warning">
+            You are not enrolled in any courses. Assignments will appear here once you are enrolled.
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- Display Student Submissions -->
+    <div class="card shadow-sm p-4">
+        <h5 class="mb-3">Your Uploads</h5>
+        <div class="table-responsive">
+            <table class="table table-striped align-middle">
+                <thead>
+                    <tr>
+                        <th>Course</th>
+                        <th>Type</th>
+                        <th>Title</th>
+                        <th>Submitted On</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% if submissions %}
+                        {% for submission in submissions %}
+                        <tr>
+                            <td>{{ submission.course.code }} - {{ submission.course.title }}</td>
+                            <td>{{ submission.get_submission_type_display }}</td>
+                            <td>{{ submission.title }}</td>
+                            <td>{{ submission.submitted_on }}</td>
+                        </tr>
+                        {% endfor %}
+                    {% else %}
+                        <tr>
+                            <td colspan="4" class="text-center text-muted">No submissions yet.</td>
+                        </tr>
+                    {% endif %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

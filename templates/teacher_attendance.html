@@ -1,0 +1,84 @@
+{% extends 'base.html' %}
+
+{% block title %}Teacher Attendance{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2 class="fw-bold mb-1">Attendance Management</h2>
+            <p class="text-muted mb-0">Take attendance by course and section, and review it per student.</p>
+        </div>
+        <a href="{% url 'home' %}" class="btn btn-outline-secondary">Back to Dashboard</a>
+    </div>
+
+    <div class="card shadow-sm p-4 mb-4">
+        <form method="post" class="row g-3 align-items-end">
+            {% csrf_token %}
+            <div class="col-md-4">
+                <label class="form-label">Course</label>
+                <select name="course_id" class="form-select" onchange="this.form.submit()">
+                    <option value="">Select course</option>
+                    {% for course in courses %}
+                        <option value="{{ course.id }}" {% if selected_course and selected_course.id == course.id %}selected{% endif %}>{{ course.code }} - {{ course.title }}{% if course.section %} (Section {{ course.section }}){% endif %}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Section</label>
+                <select name="section" class="form-select">
+                    <option value="">All Sections</option>
+                    {% for section in sections %}
+                        <option value="{{ section }}" {% if selected_section == section %}selected{% endif %}>{{ section }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Attendance Date</label>
+                <input type="date" name="date" class="form-control" required>
+            </div>
+            <div class="col-md-2">
+                <button type="submit" name="action" value="load" class="btn btn-primary w-100">Load Students</button>
+            </div>
+        </form>
+    </div>
+
+    {% if selected_course and students %}
+    <div class="card shadow-sm p-4">
+        <h5 class="mb-3">{{ selected_course.code }} - {{ selected_course.title }}{% if selected_course.section %} (Section {{ selected_course.section }}){% endif %}</h5>
+        <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="course_id" value="{{ selected_course.id }}">
+            <input type="hidden" name="date" value="{{ request.POST.date }}">
+            <div class="table-responsive">
+                <table class="table table-striped align-middle">
+                    <thead>
+                        <tr>
+                            <th>Student</th>
+                            <th>Student ID</th>
+                            <th>Present</th>
+                            <th>Remarks</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for student in students %}
+                        <tr>
+                            <td>{{ student.full_name }}</td>
+                            <td>{{ student.student_id }}</td>
+                            <td>
+                                <input type="checkbox" name="student_ids" value="{{ student.id }}" checked>
+                                <input type="hidden" name="present" value="{{ student.id }}">
+                            </td>
+                            <td><input type="text" name="remarks" class="form-control" placeholder="Optional remarks"></td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <input type="hidden" name="action" value="save">
+            <button type="submit" class="btn btn-success">Save Attendance</button>
+        </form>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

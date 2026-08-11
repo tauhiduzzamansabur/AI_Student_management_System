@@ -1,0 +1,17 @@
+{% extends 'base.html' %}
+
+{% block title %}Unauthorized{% endblock %}
+
+{% block content %}
+<div class="container mt-5" style="max-width: 620px;">
+    <div class="card shadow-sm border-danger">
+        <div class="card-body p-5 text-center">
+            <h1 class="display-5 text-danger mb-3">Access Denied</h1>
+            <p class="lead mb-4">You do not have permission to view this page.</p>
+            <p class="text-muted mb-4">Only administrators can perform this action.</p>
+            <a href="{% url 'home' %}" class="btn btn-primary me-2">Return Home</a>
+            <a href="{% url 'logout' %}" class="btn btn-outline-secondary">Logout</a>
+        </div>
+    </div>
+</div>
+{% endblock %}

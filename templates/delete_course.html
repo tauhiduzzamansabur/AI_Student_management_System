@@ -1,0 +1,24 @@
+{% extends 'base.html' %}
+
+{% block title %}Delete Course{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2 class="fw-bold mb-1">Delete Course</h2>
+            <p class="text-muted mb-0">Confirm deletion of this course. This action cannot be undone.</p>
+        </div>
+        <a href="{% url 'manage_courses' %}" class="btn btn-outline-secondary">Back</a>
+    </div>
+
+    <div class="card shadow-sm p-4 mb-4">
+        <p class="mb-3"><strong>{{ course.code }}</strong> - {{ course.title }}{% if course.section %} (Section {{ course.section }}){% endif %}</p>
+        <form method="post">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-danger">Delete Course</button>
+            <a href="{% url 'manage_courses' %}" class="btn btn-outline-secondary ms-2">Cancel</a>
+        </form>
+    </div>
+</div>
+{% endblock %}

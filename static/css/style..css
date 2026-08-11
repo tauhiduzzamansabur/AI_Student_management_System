@@ -1,0 +1,13 @@
+body{
+    background:#f8f9fa;
+    font-family:Arial, sans-serif;
+}
+
+.container{
+    width:90%;
+    margin:auto;
+}
+
+h1{
+    color:#0d6efd;
+}

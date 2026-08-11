@@ -1,0 +1,10 @@
+/* Placeholder bootstrap.min.css
+   Replace with official Bootstrap CSS for production-quality styling.
+*/
+.btn { padding: .375rem .75rem; border-radius: .25rem; }
+.btn-primary { background-color: #0d6efd; color: #fff; }
+.btn-danger { background-color: #dc3545; color: #fff; }
+.table { width: 100%; border-collapse: collapse; }
+.table td, .table th { padding: .75rem; border: 1px solid #dee2e6; }
+.modal { display:none; }
+.modal.show { display:block; }

@@ -1,0 +1,127 @@
+{% extends 'base.html' %}
+
+{% block title %}Course Details{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2 class="fw-bold mb-1">{{ course.code }} - {{ course.title }}</h2>
+            <p class="text-muted mb-0">Section {{ course.section|default:'N/A' }} • {{ course.department }}</p>
+        </div>
+        <a href="{% url 'home' %}" class="btn btn-outline-secondary">Back to Dashboard</a>
+    </div>
+
+    <div class="row g-4 mb-4">
+        <div class="col-md-4">
+            <div class="card shadow-sm p-4 h-100">
+                <h6 class="text-uppercase text-muted">Attendance</h6>
+                <p class="display-6 mb-0">{{ attendance_percentage }}%</p>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card shadow-sm p-4 h-100">
+                <h6 class="text-uppercase text-muted">Assignments</h6>
+                <p class="display-6 mb-0">{{ assignment_grades|length }}</p>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card shadow-sm p-4 h-100">
+                <h6 class="text-uppercase text-muted">Exam Results</h6>
+                <p class="display-6 mb-0">{{ exam_results|length }}</p>
+            </div>
+        </div>
+    </div>
+
+    <div class="card shadow-sm p-4 mb-4">
+        <h5 class="mb-3">Attendance</h5>
+        <div class="table-responsive">
+            <table class="table table-striped align-middle">
+                <thead>
+                    <tr><th>Date</th><th>Status</th><th>Remarks</th></tr>
+                </thead>
+                <tbody>
+                    {% for record in attendance_records %}
+                    <tr>
+                        <td>{{ record.date }}</td>
+                        <td>{% if record.present %}Present{% else %}Absent{% endif %}</td>
+                        <td>{{ record.remarks }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="3" class="text-center text-muted">No attendance data for this course yet.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card shadow-sm p-4 mb-4">
+        <h5 class="mb-3">Assignments</h5>
+        <div class="table-responsive">
+            <table class="table table-striped align-middle">
+                <thead>
+                    <tr><th>Assignment</th><th>Score</th><th>Max Score</th><th>Date</th><th>Deadline</th></tr>
+                </thead>
+                <tbody>
+                    {% for grade in assignment_grades %}
+                    <tr>
+                        <td>{{ grade.assignment_name }}</td>
+                        <td>{{ grade.score }}</td>
+                        <td>{{ grade.max_score }}</td>
+                        <td>{{ grade.date }}</td>
+                        <td>{{ grade.due_date }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="5" class="text-center text-muted">No assignment marks for this course yet.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card shadow-sm p-4 mb-4">
+        <h5 class="mb-3">Exam Results</h5>
+        <div class="table-responsive">
+            <table class="table table-striped align-middle">
+                <thead>
+                    <tr><th>Exam Type</th><th>Marks</th><th>Grade</th><th>Remarks</th></tr>
+                </thead>
+                <tbody>
+                    {% for result in exam_results %}
+                    <tr>
+                        <td>{{ result.get_exam_type_display }}</td>
+                        <td>{{ result.marks_obtained }}/{{ result.total_marks }}</td>
+                        <td>{{ result.grade_letter }}</td>
+                        <td>{{ result.remarks }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="4" class="text-center text-muted">No exam results for this course yet.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card shadow-sm p-4">
+        <h5 class="mb-3">Submissions</h5>
+        <div class="table-responsive">
+            <table class="table table-striped align-middle">
+                <thead>
+                    <tr><th>Type</th><th>Title</th><th>Submitted On</th></tr>
+                </thead>
+                <tbody>
+                    {% for submission in submissions %}
+                    <tr>
+                        <td>{{ submission.get_submission_type_display }}</td>
+                        <td>{{ submission.title }}</td>
+                        <td>{{ submission.submitted_on }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="3" class="text-center text-muted">No submissions for this course yet.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

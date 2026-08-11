@@ -1,0 +1,36 @@
+{% extends 'base.html' %}
+
+{% block title %}Import Courses Preview{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <h3 class="mb-3">Import Preview</h3>
+    <p class="text-muted">Review parsed rows below. Rows with errors will not be imported.</p>
+
+    <form method="post" action="{% url 'import_courses_csv' %}">
+        {% csrf_token %}
+        <input type="hidden" name="csv_text" value="{{ csv_text|escape }}">
+        <div class="card p-3 mb-3">
+            <table class="table table-sm">
+                <thead><tr><th>#</th><th>Code</th><th>Title</th><th>Department</th><th>Section</th><th>Errors</th></tr></thead>
+                <tbody>
+                    {% for r in rows %}
+                    <tr class="{% if r.errors %}table-danger{% endif %}">
+                        <td>{{ r.line }}</td>
+                        <td>{{ r.code }}</td>
+                        <td>{{ r.title }}</td>
+                        <td>{{ r.department }}</td>
+                        <td>{{ r.section }}</td>
+                        <td>{% for e in r.errors %}<div class="small text-danger">{{ e }}</div>{% endfor %}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="d-flex gap-2">
+            <button type="submit" class="btn btn-primary">Confirm Import</button>
+            <a href="{% url 'manage_courses' %}" class="btn btn-secondary">Cancel</a>
+        </div>
+    </form>
+</div>
+{% endblock %}

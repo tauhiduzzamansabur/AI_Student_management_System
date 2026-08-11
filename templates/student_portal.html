@@ -1,0 +1,106 @@
+{% extends 'base.html' %}
+
+
+{% block title %}
+Student Portal
+{% endblock %}
+
+
+
+{% block content %}
+
+
+<div class="container py-4">
+
+
+<h2>
+Welcome {{student.full_name}}
+</h2>
+
+
+<div class="card p-4 mt-4">
+
+<h4>
+Enrolled Courses
+</h4>
+
+
+<ul>
+
+{% for course in courses %}
+
+<li>
+{{course.code}} - {{course.title}}
+</li>
+
+{% empty %}
+
+<li>
+No courses assigned
+</li>
+
+{% endfor %}
+
+
+</ul>
+
+</div>
+
+
+
+<div class="card p-4 mt-4">
+
+<h4>
+Results
+</h4>
+
+
+{% for result in results %}
+
+<p>
+{{result}}
+</p>
+
+
+{% empty %}
+
+<p>
+No results available
+</p>
+
+{% endfor %}
+
+
+</div>
+
+
+
+<div class="card p-4 mt-4">
+
+<h4>
+Attendance
+</h4>
+
+
+<p>
+Total Records:
+{{attendance.count}}
+</p>
+
+
+</div>
+
+
+
+<a href="{% url 'student_submissions' %}"
+class="btn btn-success mt-3">
+
+Submit Work
+
+</a>
+
+
+</div>
+
+
+{% endblock %}

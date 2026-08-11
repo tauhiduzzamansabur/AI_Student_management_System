@@ -1,0 +1,88 @@
+{% extends 'base.html' %}
+
+{% block title %}Exam Results{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2 class="fw-bold mb-1">Exam Results</h2>
+            <p class="text-muted mb-0">Enter mid-term, final-term, and semester exam results for each course.</p>
+        </div>
+        <a href="{% url 'home' %}" class="btn btn-outline-secondary">Back to Dashboard</a>
+    </div>
+
+    <div class="card shadow-sm p-4 mb-4">
+        <form method="post" class="row g-3 align-items-end">
+            {% csrf_token %}
+            <div class="col-md-4">
+                <label class="form-label">Course</label>
+                <select name="course_id" class="form-select" onchange="this.form.submit()">
+                    <option value="">Select course</option>
+                    {% for course in courses %}
+                        <option value="{{ course.id }}" {% if selected_course and selected_course.id == course.id %}selected{% endif %}>{{ course.code }} - {{ course.title }}{% if course.section %} (Section {{ course.section }}){% endif %}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Section</label>
+                <select name="section" class="form-select">
+                    <option value="">All Sections</option>
+                    {% for section in sections %}
+                        <option value="{{ section }}" {% if selected_section == section %}selected{% endif %}>{{ section }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Exam Type</label>
+                <select name="exam_type" class="form-select">
+                    <option value="mid_term">Mid Term</option>
+                    <option value="final_term">Final Term</option>
+                    <option value="semester">Semester</option>
+                </select>
+            </div>
+            <div class="col-md-2">
+                <button type="submit" name="action" value="load" class="btn btn-primary w-100">Load Students</button>
+            </div>
+        </form>
+    </div>
+
+    {% if selected_course and students %}
+    <div class="card shadow-sm p-4">
+        <h5 class="mb-3">{{ selected_course.code }} - {{ selected_course.title }}</h5>
+        <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="course_id" value="{{ selected_course.id }}">
+            <input type="hidden" name="exam_type" value="{{ request.POST.exam_type|default:'mid_term' }}">
+            <div class="table-responsive">
+                <table class="table table-striped align-middle">
+                    <thead>
+                        <tr>
+                            <th>Student</th>
+                            <th>Marks</th>
+                            <th>Total</th>
+                            <th>Grade</th>
+                            <th>Remarks</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for student in students %}
+                        <tr>
+                            <td>{{ student.full_name }}<br><small class="text-muted">{{ student.student_id }}</small></td>
+                            <td><input type="number" name="marks_obtained" class="form-control" min="0" step="0.1"></td>
+                            <td><input type="number" name="total_marks" class="form-control" min="0" step="0.1" value="100"></td>
+                            <td><input type="text" name="grade_letter" class="form-control" maxlength="5"></td>
+                            <td><input type="text" name="remarks" class="form-control"></td>
+                            <input type="hidden" name="student_ids" value="{{ student.id }}">
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <input type="hidden" name="action" value="save">
+            <button type="submit" class="btn btn-success">Save Exam Results</button>
+        </form>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

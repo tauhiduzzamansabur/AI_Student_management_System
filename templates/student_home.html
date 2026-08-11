@@ -1,0 +1,519 @@
+{% extends 'base.html' %}
+
+{% block title %}Student Dashboard{% endblock %}
+
+{% block content %}
+<div class="container-fluid mt-4">
+    <div class="row g-4 align-items-start">
+
+        <aside class="col-lg-3">
+            <div class="card shadow-sm p-3 dashboard-sidebar">
+
+                <h5 class="fw-bold mb-3">
+                    Dashboard
+                </h5>
+
+                <div class="d-grid gap-2">
+
+                    <a href="#overview" class="btn btn-primary btn-sm">
+                        Overview
+                    </a>
+
+                    <a href="#subjects" class="btn btn-outline-primary btn-sm">
+                        Subjects
+                    </a>
+
+                    <a href="#grades" class="btn btn-outline-primary btn-sm">
+                        Grades
+                    </a>
+
+                    <a href="{% url 'student_academic_report' %}" 
+                       class="btn btn-outline-primary btn-sm">
+                        Academic Report
+                    </a>
+
+                    <!-- Changed: verification before accessing submissions -->
+                    <a href="{% url 'student_verify' %}" 
+                       class="btn btn-outline-primary btn-sm">
+                        Submit Work
+                    </a>
+
+                    <a href="#profile" class="btn btn-outline-primary btn-sm">
+                        Profile
+                    </a>
+
+                </div>
+            </div>
+        </aside>
+
+
+        <div class="col-lg-9" id="overview">
+
+            <div class="d-flex justify-content-between align-items-center mb-4">
+
+                <div>
+                    <h2 class="fw-bold">
+                        Hello, {{ student.full_name }}
+                    </h2>
+
+                    <p class="text-muted">
+                        Welcome back to your student dashboard.
+                    </p>
+                </div>
+
+
+            </div>
+
+
+            {% if performance_summary.status == 'High' %}
+
+                <div class="alert alert-danger">
+                    <strong>High-risk alert:</strong>
+                    AI predicts a strong chance of underperformance.
+                    Review your weak subjects and attendance immediately.
+                </div>
+
+            {% elif performance_summary.status == 'Medium' %}
+
+                <div class="alert alert-warning">
+                    <strong>Moderate risk:</strong>
+                    The AI model suggests improved attendance and assignment
+                    consistency can boost your GPA.
+                </div>
+
+            {% else %}
+
+                <div class="alert alert-success">
+                    <strong>Good insight:</strong>
+                    Your AI prediction is positive—keep following your current study plan.
+                </div>
+
+            {% endif %}
+
+
+
+            <div class="row g-4 mb-4">
+
+
+                <div class="col-md-3">
+                    <div class="card shadow-sm p-4 h-100">
+
+                        <h6 class="text-uppercase text-muted">
+                            Total Courses
+                        </h6>
+
+                        <p class="display-6 mb-0">
+                            {{ total_courses }}
+                        </p>
+
+                    </div>
+                </div>
+
+
+
+                <div class="col-md-3">
+
+                    <div class="card shadow-sm p-4 h-100">
+
+                        <h6 class="text-uppercase text-muted">
+                            Attendance
+                        </h6>
+
+                        <p class="display-6 mb-0">
+                            {{ attendance_percentage }}%
+                        </p>
+
+                    </div>
+
+                </div>
+
+
+
+
+                <div class="col-md-3">
+
+                    <div class="card shadow-sm p-4 h-100">
+
+                        <h6 class="text-uppercase text-muted">
+                            Upcoming Exams
+                        </h6>
+
+                        <p class="mb-0">
+                            {{ upcoming_exams.0.course }}
+                        </p>
+
+                        <small class="text-muted">
+                            {{ upcoming_exams.0.date }}
+                        </small>
+
+                    </div>
+
+                </div>
+
+
+
+
+                <div class="col-md-3">
+
+                    <div class="card shadow-sm p-4 h-100">
+
+                        <h6 class="text-uppercase text-muted">
+                            AI Insights
+                        </h6>
+
+
+                        <p class="mb-1">
+                            Risk level:
+                            <strong>
+                                {{ performance_summary.status }}
+                            </strong>
+                        </p>
+
+
+                        <p class="mb-1">
+                            Predicted GPA:
+                            <strong>
+                                {{ performance_summary.gpa }}
+                            </strong>
+                        </p>
+
+
+                        <small class="text-muted">
+                            Risk courses:
+                            {{ performance_summary.risk_courses|join:", " }}
+                        </small>
+
+
+                    </div>
+
+                </div>
+
+
+            </div>
+
+
+
+
+            <div class="row g-4 mb-4">
+
+
+                <div class="col-lg-8">
+
+                    <div class="card shadow-sm p-4" id="subjects">
+
+
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+
+                            <h5 class="mb-0">
+                                Subjects
+                            </h5>
+
+
+                            <span class="badge bg-primary">
+                                {{ total_courses }} enrolled
+                            </span>
+
+
+                        </div>
+
+
+
+                        <div class="table-responsive">
+
+
+                            <table class="table table-hover align-middle">
+
+
+                                <thead>
+
+                                    <tr>
+
+                                        <th>
+                                            Subject Code
+                                        </th>
+
+                                        <th>
+                                            Subject Name
+                                        </th>
+
+                                        <th>
+                                            Teacher
+                                        </th>
+
+                                        <th>
+                                            Attendance
+                                        </th>
+
+                                        <th>
+                                            Last Grade
+                                        </th>
+
+
+                                    </tr>
+
+                                </thead>
+
+
+
+                                <tbody>
+
+
+                                {% for subject in subjects %}
+
+                                    <tr>
+
+                                        <td>
+                                            <a href="{% url 'course_detail' course_id=subject.id %}"
+                                               class="text-decoration-none">
+
+                                                {{ subject.code }}
+
+                                            </a>
+                                        </td>
+
+
+                                        <td>
+                                            {{ subject.title }}
+                                        </td>
+
+
+                                        <td>
+                                            {{ subject.teacher }}
+                                        </td>
+
+
+                                        <td>
+                                            {{ subject.attendance }}
+                                        </td>
+
+
+                                        <td>
+                                            {{ subject.last_grade }}
+                                        </td>
+
+
+                                    </tr>
+
+
+                                {% empty %}
+
+                                    <tr>
+
+                                        <td colspan="5"
+                                            class="text-center text-muted">
+
+                                            No subjects found.
+
+                                        </td>
+
+                                    </tr>
+
+
+                                {% endfor %}
+
+
+                                </tbody>
+
+
+                            </table>
+
+
+                        </div>
+
+
+                    </div>
+
+
+                </div>
+
+
+
+
+                <div class="col-lg-4">
+
+
+                    <div class="card shadow-sm p-4 mb-4">
+
+                        <h5 class="mb-3">
+                            Performance Summary
+                        </h5>
+
+
+                        <p>
+                            <strong>GPA:</strong>
+                            {{ performance_summary.gpa }}
+                        </p>
+
+
+                        <p>
+                            <strong>Average Marks:</strong>
+                            {{ performance_summary.avg_marks }}%
+                        </p>
+
+
+                        <p>
+                            <strong>Risk Subjects:</strong>
+                            {{ performance_summary.risk_courses|join:", " }}
+                        </p>
+
+
+                        <p>
+                            <strong>AI Status:</strong>
+                            {{ performance_summary.status }}
+                        </p>
+
+
+                    </div>
+
+
+
+                    <div class="card shadow-sm p-4 mb-4">
+
+                        <h5 class="mb-3">
+                            Recommended Courses
+                        </h5>
+
+
+                        {% if recommendations %}
+
+                            <ul>
+
+                            {% for course in recommendations %}
+
+                                <li>
+                                    {{ course }}
+                                </li>
+
+                            {% endfor %}
+
+                            </ul>
+
+
+                        {% else %}
+
+                            <p class="text-muted">
+                                No recommendations available yet.
+                            </p>
+
+
+                        {% endif %}
+
+
+                    </div>
+
+
+                </div>
+
+
+            </div>
+
+
+
+
+
+            <div class="card shadow-sm p-4 mb-4" id="grades">
+
+                <h5 class="mb-3">
+                    Grades
+                </h5>
+
+
+                <table class="table table-striped">
+
+                    <thead>
+
+                        <tr>
+                            <th>Subject</th>
+                            <th>Assignment</th>
+                            <th>Marks</th>
+                            <th>Grade</th>
+                            <th>Date</th>
+                        </tr>
+
+                    </thead>
+
+
+                    <tbody>
+
+
+                    {% for grade in grades %}
+
+                        <tr>
+
+                            <td>{{ grade.subject }}</td>
+                            <td>{{ grade.assignment }}</td>
+                            <td>{{ grade.marks }}</td>
+                            <td>{{ grade.grade }}</td>
+                            <td>{{ grade.date }}</td>
+
+                        </tr>
+
+
+                    {% empty %}
+
+                        <tr>
+
+                            <td colspan="5"
+                                class="text-center text-muted">
+
+                                No grades available.
+
+                            </td>
+
+                        </tr>
+
+
+                    {% endfor %}
+
+
+                    </tbody>
+
+
+                </table>
+
+
+            </div>
+
+
+
+
+
+            <div class="card shadow-sm p-4" id="profile">
+
+                <h5 class="mb-3">
+                    Institution Info
+                </h5>
+
+
+                {% if student.institution %}
+
+                    <p>
+                        <strong>
+                            {{ student.institution.name }}
+                        </strong>
+                    </p>
+
+                    <p>
+                        {{ student.institution.address }}
+                    </p>
+
+
+                {% else %}
+
+                    <p class="text-muted">
+                        Institution details are not assigned.
+                    </p>
+
+
+                {% endif %}
+
+
+            </div>
+
+
+        </div>
+
+
+    </div>
+</div>
+{% endblock %}

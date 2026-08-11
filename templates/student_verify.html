@@ -1,0 +1,72 @@
+{% extends 'base.html' %}
+
+
+{% block title %}
+Student Verification
+{% endblock %}
+
+
+
+{% block content %}
+
+
+<div class="container py-5">
+
+
+<div class="card shadow p-4 mx-auto"
+style="max-width:500px;">
+
+
+<h3 class="mb-4">
+Student Verification
+</h3>
+
+
+
+<form method="post">
+
+{% csrf_token %}
+
+
+<label>
+Student ID
+</label>
+
+<input 
+type="text"
+name="student_id"
+class="form-control mb-3"
+placeholder="Enter Student ID"
+required>
+
+
+
+<label>
+Full Name
+</label>
+
+<input 
+type="text"
+name="full_name"
+class="form-control mb-3"
+placeholder="Enter Full Name"
+required>
+
+
+<button class="btn btn-primary w-100">
+
+Continue
+
+</button>
+
+
+</form>
+
+
+</div>
+
+
+</div>
+
+
+{% endblock %}

@@ -1,0 +1,358 @@
+{% extends 'base.html' %}
+
+{% block title %}Manage Courses{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h2 class="fw-bold mb-1">Manage Courses</h2>
+            <p class="text-muted mb-0">Admin can create the course catalog with course code, name, department, and section.</p>
+        </div>
+        <a href="{% url 'home' %}" class="btn btn-outline-secondary">Back to Dashboard</a>
+    </div>
+
+    <div class="card shadow-sm p-4 mb-4">
+        {% if perms.accounts.add_course %}
+        <form method="post" class="row g-3">
+            {% csrf_token %}
+            <div class="col-md-3">
+                <label class="form-label">Course Code</label>
+                <input type="text" name="code" class="form-control" placeholder="CS101" required>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Course Name</label>
+                <input type="text" name="title" class="form-control" placeholder="Algorithms" required>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Department</label>
+                <input type="text" name="department" class="form-control" placeholder="Computer Science" required>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label">Section</label>
+                <input type="text" name="section" class="form-control" placeholder="A or B">
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Assigned Teacher</label>
+                <select name="teacher_id" class="form-select">
+                    <option value="">-- Select teacher --</option>
+                    {% for teacher in teachers %}
+                    <option value="{{ teacher.id }}">{{ teacher.full_name }} ({{ teacher.department }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-12">
+                <button type="submit" class="btn btn-success">Save Course</button>
+            </div>
+        </form>
+        {% else %}
+        <div class="text-muted">You do not have permission to create courses.</div>
+        {% endif %}
+    </div>
+
+    <div class="card shadow-sm p-4">
+        <h5 class="mb-3">Existing Courses</h5>
+        <div class="mb-3 d-flex gap-2">
+            {% if perms.accounts.view_course %}
+            <a href="{% url 'export_courses_csv' %}" class="btn btn-outline-primary btn-sm">Export CSV</a>
+            {% endif %}
+            {% if perms.accounts.add_course or perms.accounts.change_course %}
+            <form id="importCsvForm" method="post" enctype="multipart/form-data" action="{% url 'import_courses_preview' %}">
+                {% csrf_token %}
+                <input type="file" name="csv_file" accept="text/csv" required class="form-control form-control-sm" style="display:inline-block; width:auto;">
+                <button class="btn btn-outline-secondary btn-sm">Import CSV</button>
+            </form>
+            {% endif %}
+        </div>
+        <div class="mb-3 row g-2 align-items-center">
+            <div class="col-md-4">
+                <input id="courseSearch" type="search" class="form-control" placeholder="Search courses by code, name, department, section">
+            </div>
+        </div>
+        {% load static %}
+        <div class="table-responsive">
+            <table id="coursesTable" class="table table-striped align-middle">
+                <thead>
+                    <tr><th>Code</th><th>Name</th><th>Department</th><th>Section</th><th>Assigned Teacher</th><th>Action</th></tr>
+                </thead>
+                <tbody>
+                    {% for course in courses %}
+                    <tr>
+                        <td>{{ course.code }}</td>
+                        <td>{{ course.title }}</td>
+                        <td>{{ course.department }}</td>
+                        <td>{{ course.section|default:'-' }}</td>
+                        <td>{% if course.teacher %}{{ course.teacher.full_name }}{% else %}<span class="text-muted">Unassigned</span>{% endif %}</td>
+                        <td>
+                            {% if perms.accounts.change_course %}
+                            <form method="post" class="d-flex gap-2 align-items-center flex-wrap">
+                                {% csrf_token %}
+                                <input type="hidden" name="assign_course_id" value="{{ course.id }}">
+                                <select name="teacher_id_{{ course.id }}" class="form-select form-select-sm" style="max-width: 220px;">
+                                    <option value="">-- Select teacher --</option>
+                                    {% for teacher in teachers %}
+                                    <option value="{{ teacher.id }}" {% if course.teacher and course.teacher.id == teacher.id %}selected{% endif %}>{{ teacher.full_name }}</option>
+                                    {% endfor %}
+                                </select>
+                                <button type="submit" class="btn btn-sm btn-outline-primary">Assign</button>
+                            </form>
+                            <div class="mt-2">
+                                <a href="{% url 'edit_course' course.id %}" class="btn btn-sm btn-primary btn-edit" 
+                                    data-url="{% url 'edit_course' course.id %}"
+                                    data-code="{{ course.code }}"
+                                    data-title="{{ course.title }}"
+                                    data-department="{{ course.department }}"
+                                    data-section="{{ course.section }}">
+                                    Edit
+                                </a>
+                                {% if perms.accounts.delete_course %}
+                                <a href="{% url 'delete_course' course.id %}" class="btn btn-sm btn-danger btn-delete" data-url="{% url 'delete_course' course.id %}" data-code="{{ course.code }}" data-title="{{ course.title }}">Delete</a>
+                                {% endif %}
+                            </div>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="6" class="text-center text-muted">No courses added yet.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <!-- Delete confirmation modal -->
+    <div class="modal fade" id="deleteCourseModal" tabindex="-1" aria-labelledby="deleteCourseModalLabel" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+          <div class="modal-header">
+            <h5 class="modal-title" id="deleteCourseModalLabel">Confirm Delete</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <p>Are you sure you want to delete <strong class="course-code"></strong> - <span class="course-title"></span>?</p>
+            <p class="text-danger small">This action cannot be undone and will remove associated records.</p>
+          </div>
+          <div class="modal-footer">
+            <form id="deleteCourseForm" method="post" class="d-inline">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-danger">Delete</button>
+            </form>
+            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Local vendor files (replace placeholders with real vendor builds) -->
+    <link rel="stylesheet" href="{% static 'vendor/bootstrap.min.css' %}">
+    <link rel="stylesheet" href="{% static 'vendor/datatables.min.css' %}">
+    <script src="{% static 'vendor/jquery.min.js' %}"></script>
+    <script src="{% static 'vendor/datatables.min.js' %}"></script>
+    <script src="{% static 'vendor/bootstrap.min.js' %}"></script>
+    <script>
+    (function(){
+        $(document).ready(function(){
+            var table = $('#coursesTable').DataTable({
+                processing: true,
+                serverSide: true,
+                ajax: {
+                    url: "{% url 'api_courses' %}",
+                    type: 'GET'
+                },
+                pageLength: 10,
+                columns: [
+                    { data: 0 },
+                    { data: 1 },
+                    { data: 2 },
+                    { data: 3 },
+                    { data: 4 },
+                    { data: 5, orderable: false }
+                ],
+            });
+
+            $('#courseSearch').on('input', function(){
+                table.search(this.value).draw();
+            });
+
+            $(document).on('click', '.btn-delete', function(e){
+                e.preventDefault();
+                var url = $(this).data('url');
+                var code = $(this).data('code');
+                var title = $(this).data('title');
+                $('#deleteCourseModal .course-code').text(code);
+                $('#deleteCourseModal .course-title').text(title);
+                $('#deleteCourseForm').attr('action', url);
+                var modal = new bootstrap.Modal(document.getElementById('deleteCourseModal'));
+                modal.show();
+            });
+
+                        // Edit in modal
+                        $(document).on('click', '.btn-edit', function(e){
+                                e.preventDefault();
+                                var url = $(this).data('url');
+                                var code = $(this).data('code') || '';
+                                var title = $(this).data('title') || '';
+                                var department = $(this).data('department') || '';
+                                var section = $(this).data('section') || '';
+                                var modalEl = document.getElementById('editCourseModal');
+                                $('#editCourseModal input[name="code"]').val(code);
+                                $('#editCourseModal input[name="title"]').val(title);
+                                $('#editCourseModal input[name="department"]').val(department);
+                                $('#editCourseModal input[name="section"]').val(section);
+                                $('#editCourseForm').attr('action', url);
+                                var modal = new bootstrap.Modal(modalEl);
+                                modal.show();
+                        });
+        });
+    })();
+    </script>
+
+        <!-- Edit Course Modal -->
+        <div class="modal fade" id="editCourseModal" tabindex="-1" aria-labelledby="editCourseModalLabel" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="editCourseModalLabel">Edit Course</h5>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <form id="editCourseForm" method="post">
+                                {% csrf_token %}
+                                <div class="mb-3">
+                                        <label class="form-label">Course Code</label>
+                                        <input type="text" name="code" class="form-control" required>
+                                        <div class="invalid-feedback code-error"></div>
+                                </div>
+                                <div class="mb-3">
+                                        <label class="form-label">Course Name</label>
+                                        <input type="text" name="title" class="form-control" required>
+                                        <div class="invalid-feedback title-error"></div>
+                                </div>
+                                <div class="mb-3">
+                                        <label class="form-label">Department</label>
+                                        <input type="text" name="department" class="form-control" required>
+                                        <div class="invalid-feedback department-error"></div>
+                                </div>
+                                <div class="mb-3">
+                                        <label class="form-label">Section</label>
+                                        <input type="text" name="section" class="form-control">
+                                        <div class="invalid-feedback section-error"></div>
+                                </div>
+                        </form>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="submit" form="editCourseForm" class="btn btn-success">Save changes</button>
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    <script>
+    (function(){
+        function clearErrors($form){
+            $form.find('.is-invalid').removeClass('is-invalid');
+            $form.find('.invalid-feedback').text('');
+        }
+
+        function showError($field, message){
+            $field.addClass('is-invalid');
+            $field.siblings('.invalid-feedback').text(message);
+        }
+
+        $(document).on('submit', '#editCourseForm', function(e){
+            var $form = $(this);
+            e.preventDefault();
+            clearErrors($form);
+            var code = $form.find('input[name="code"]').val().trim();
+            var title = $form.find('input[name="title"]').val().trim();
+            var department = $form.find('input[name="department"]').val().trim();
+            var section = $form.find('input[name="section"]').val().trim();
+            var errors = false;
+
+            if(!code){
+                showError($form.find('input[name="code"]'), 'Course code is required.'); errors = true;
+            } else if(!/^[A-Za-z0-9_-]+$/.test(code)){
+                showError($form.find('input[name="code"]'), 'Only letters, numbers, hyphen and underscore allowed.'); errors = true;
+            } else if(code.length > 20){
+                showError($form.find('input[name="code"]'), 'Course code must be 20 characters or fewer.'); errors = true;
+            }
+
+            if(!title){
+                showError($form.find('input[name="title"]'), 'Course title is required.'); errors = true;
+            } else if(title.length > 200){
+                showError($form.find('input[name="title"]'), 'Course title must be 200 characters or fewer.'); errors = true;
+            }
+
+            if(!department){
+                showError($form.find('input[name="department"]'), 'Department is required.'); errors = true;
+            } else if(department.length > 100){
+                showError($form.find('input[name="department"]'), 'Department must be 100 characters or fewer.'); errors = true;
+            }
+
+            if(errors){
+                return false;
+            }
+
+            // AJAX submit
+            function getCookie(name) {
+                var cookieValue = null;
+                if (document.cookie && document.cookie !== '') {
+                    var cookies = document.cookie.split(';');
+                    for (var i = 0; i < cookies.length; i++) {
+                        var cookie = cookies[i].trim();
+                        if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                            cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                            break;
+                        }
+                    }
+                }
+                return cookieValue;
+            }
+
+            var csrftoken = getCookie('csrftoken');
+            var action = $form.attr('action');
+            $.ajax({
+                url: action,
+                method: 'POST',
+                data: $form.serialize(),
+                headers: {
+                    'X-CSRFToken': csrftoken,
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+                success: function(resp){
+                    if(resp && resp.success){
+                        // close modal
+                        var modalEl = document.getElementById('editCourseModal');
+                        var modal = bootstrap.Modal.getInstance(modalEl) || new bootstrap.Modal(modalEl);
+                        modal.hide();
+                        // reload table data
+                        try { $('#coursesTable').DataTable().ajax.reload(null, false); } catch(e){}
+                        alert(resp.message || 'Course updated successfully.');
+                    } else {
+                        alert('Unable to update course.');
+                    }
+                },
+                error: function(xhr){
+                    var body;
+                    try{ body = JSON.parse(xhr.responseText); } catch(e){ body = null; }
+                    if(body && body.errors){
+                        // show inline if possible
+                        var shown = false;
+                        body.errors.forEach(function(err){
+                            var lower = err.toLowerCase();
+                            if(lower.indexOf('code') !== -1){ showError($form.find('input[name="code"]'), err); shown = true; }
+                            else if(lower.indexOf('title') !== -1){ showError($form.find('input[name="title"]'), err); shown = true; }
+                            else if(lower.indexOf('department') !== -1){ showError($form.find('input[name="department"]'), err); shown = true; }
+                        });
+                        if(!shown){ alert(body.errors.join('\n')); }
+                    } else {
+                        alert('An unexpected error occurred.');
+                    }
+                }
+            });
+
+            return false;
+        });
+    })();
+    </script>
+</div>
+{% endblock %}
