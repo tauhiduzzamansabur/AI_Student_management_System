@@ -1,0 +1,94 @@
+{% extends 'base.html' %}
+
+{% block title %}Student Profile - {{ student.full_name }}{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+        <div>
+            <span class="section-kicker">Student profile</span>
+            <h2 class="mb-1 mt-2">{{ student.full_name }}</h2>
+            <p class="text-muted mb-0">{{ student.student_id }} · {{ student.department }} · Semester {{ student.semester }}</p>
+        </div>
+        <a href="{% url 'home' %}" class="btn btn-outline-primary">Back to dashboard</a>
+    </div>
+
+    <div class="row g-3 mb-4">
+        <div class="col-sm-4">
+            <div class="card p-4 h-100 profile-stat"><small>Attendance</small><strong>{{ attendance_percentage }}%</strong></div>
+        </div>
+        <div class="col-sm-4">
+            <div class="card p-4 h-100 profile-stat"><small>Assignment average</small><strong>{{ average_marks }}%</strong></div>
+        </div>
+        <div class="col-sm-4">
+            <div class="card p-4 h-100 profile-stat"><small>Assigned courses</small><strong>{{ courses|length }}</strong></div>
+        </div>
+        <div class="col-sm-4">
+            <div class="card p-4 h-100 profile-stat"><small>CGPA / 4.00</small><strong>{{ cgpa|floatformat:2 }} / 4.00</strong></div>
+        </div>
+    </div>
+
+    <div class="card p-4 mb-4">
+        <h5 class="mb-3">Courses</h5>
+        <div class="d-flex flex-wrap gap-2">
+            {% for course in courses %}<span class="course-pill">{{ course.code }} · {{ course.title }}</span>{% empty %}<span class="text-muted">No shared courses.</span>{% endfor %}
+        </div>
+    </div>
+
+    <div class="card p-4 mb-4">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <div><h5 class="mb-1">Semester SGPA</h5><p class="text-muted mb-0">Generated SGPA for each academic period.</p></div>
+            <span class="text-muted small">CGPA {{ cgpa|floatformat:2 }}</span>
+        </div>
+        <div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Academic Year</th><th>Semester</th><th>Term</th><th>SGPA</th></tr></thead><tbody>
+            {% for item in semester_sgpas %}<tr><td>{{ item.academic_year }}</td><td>Semester {{ item.semester }}</td><td>{{ item.term }}</td><td><strong>{{ item.sgpa|floatformat:2 }}</strong> / 4.00</td></tr>{% empty %}<tr><td colspan="4" class="text-muted text-center py-3">No generated semester SGPA yet.</td></tr>{% endfor %}
+        </tbody></table></div>
+    </div>
+
+    <div class="card p-4 mt-4">
+        <h5 class="mb-3">Final marks by course</h5>
+        <div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Course</th><th>Final Total</th><th>Grade</th></tr></thead><tbody>
+            {% for summary in course_summaries %}<tr><td>{{ summary.course.code }} - {{ summary.course.title }}</td><td>{% if summary.final_total is not None %}{{ summary.final_total }}%{% else %}<span class="text-muted">Pending exam</span>{% endif %}</td><td>{% if summary.grade %}<strong>{{ summary.grade }}</strong>{% else %}<span class="text-muted">Pending</span>{% endif %}</td></tr>{% empty %}<tr><td colspan="3" class="text-muted">No courses assigned.</td></tr>{% endfor %}
+        </tbody></table></div>
+    </div>
+
+    <div class="row g-4">
+        <div class="col-lg-6">
+            <div class="card p-4 h-100">
+                <h5 class="mb-3">Attendance</h5>
+                <div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Course</th><th>Date</th><th>Status</th></tr></thead><tbody>
+                    {% for record in attendance_records %}<tr><td>{{ record.course.code }}</td><td>{{ record.date }}</td><td>{% if record.present %}<span class="status-present">Present</span>{% else %}<span class="status-absent">Absent</span>{% endif %}</td></tr>{% empty %}<tr><td colspan="3" class="text-muted">No attendance records.</td></tr>{% endfor %}
+                </tbody></table></div>
+            </div>
+        </div>
+        <div class="col-lg-6">
+            <div class="card p-4 h-100">
+                <h5 class="mb-3">Assignment marks</h5>
+                <div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Course</th><th>Assignment</th><th>Score</th></tr></thead><tbody>
+                    {% for grade in assignment_grades %}<tr><td>{{ grade.course.code }}</td><td>{{ grade.assignment_name }}</td><td>{{ grade.score }}/{{ grade.max_score }}</td></tr>{% empty %}<tr><td colspan="3" class="text-muted">No assignment marks.</td></tr>{% endfor %}
+                </tbody></table></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card p-4 mt-4">
+        <h5 class="mb-3">Exam results</h5>
+        <div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Course</th><th>Exam</th><th>Marks</th><th>Grade</th></tr></thead><tbody>
+            {% for result in exam_results %}<tr><td>{{ result.course.code }}</td><td>{{ result.get_exam_type_display }}</td><td>{{ result.marks_obtained }}/{{ result.total_marks }}</td><td>{{ result.marks_grade|default:'Ungraded' }}</td></tr>{% empty %}<tr><td colspan="4" class="text-muted">No exam results.</td></tr>{% endfor %}
+        </tbody></table></div>
+    </div>
+
+    <div class="card p-4 mt-4 payment-history-admin">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div><h5 class="mb-1">Payment history</h5><p class="text-muted mb-0">All payments recorded for this student.</p></div>
+            <span class="payment-count">{{ payments|length }} transaction{{ payments|length|pluralize }}</span>
+        </div>
+        <div class="table-responsive"><table class="table align-middle mb-0"><thead><tr><th>Transaction ID</th><th>Amount</th><th>Method</th><th>Mobile</th><th>Status</th><th>Date</th></tr></thead><tbody>
+            {% for payment in payments %}<tr><td class="fw-semibold">{{ payment.transaction_id }}</td><td>BDT {{ payment.amount }}</td><td>{{ payment.payment_method|default:'SSLCommerz'|title }}</td><td>{{ payment.customer_phone|default:'-' }}</td><td><span class="payment-status payment-status-{{ payment.status }}">{{ payment.get_status_display }}</span></td><td>{{ payment.created_at|date:'d M Y, h:i A' }}</td></tr>{% empty %}<tr><td colspan="6" class="text-muted text-center py-4">No payment records for this student.</td></tr>{% endfor %}
+        </tbody></table></div>
+    </div>
+</div>
+<style>
+.payment-count { color:#527092; background:#eef5ff; border:1px solid #d9e8fb; border-radius:99px; padding:6px 11px; font-size:.78rem; font-weight:700; }.payment-status { border-radius:99px; padding:5px 9px; font-size:.73rem; font-weight:700; }.payment-status-paid { background:#e4f7ed; color:#1c8156; }.payment-status-pending,.payment-status-initiated { background:#fff4d8; color:#9a6a00; }.payment-status-failed,.payment-status-cancelled { background:#fde8e8; color:#af3333; }
+</style>
+{% endblock %}

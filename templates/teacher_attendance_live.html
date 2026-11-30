@@ -1,0 +1,89 @@
+{% extends 'base.html' %}
+
+{% block title %}Live Attendance - {{ session.course.code }}{% endblock %}
+
+{% block content %}
+<div class="container py-4">
+    <h3>Live Attendance — {{ session.course.code }} - {{ session.course.title }}</h3>
+    <p>Session ID: {{ session.session_id }}</p>
+    <div id="updates" class="card p-3 mt-3">
+        <h5>Attendance List ({{ attendance_date }})</h5>
+        <div class="table-responsive">
+            <table class="table table-striped align-middle mb-0">
+                <thead><tr><th>Student</th><th>Student ID</th><th>Status</th></tr></thead>
+                <tbody id="attendance-list">
+                    {% for row in attendance_rows %}
+                    <tr data-student-id="{{ row.student.student_id }}">
+                        <td>{{ row.student.full_name }}</td>
+                        <td>{{ row.student.student_id }}</td>
+                        <td class="attendance-status">{{ row.status }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="3" class="text-muted">No students are enrolled in this course.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <div class="mt-3">
+        <button id="end-session" class="btn btn-danger">End Session</button>
+        <span id="end-status" class="ms-2"></span>
+    </div>
+</div>
+
+<script>
+(function(){
+    const sessionId = '{{ session.session_id }}';
+    const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
+    const host = window.location.host;
+    const socket = new WebSocket(protocol + '://' + host + '/ws/attendance/' + sessionId + '/');
+    const list = document.getElementById('attendance-list');
+    function applyRows(rows) {
+        rows.forEach(function(data) {
+            const row = list.querySelector('[data-student-id="' + data.student_id + '"]');
+            if (row) row.querySelector('.attendance-status').textContent = data.status;
+        });
+    }
+
+    async function refreshAttendance() {
+        try {
+            const response = await fetch('{% url "attendance_session_status" session.session_id %}', {credentials: 'same-origin'});
+            const data = await response.json();
+            if (data.status === 'success') applyRows(data.rows);
+        } catch (error) {
+            console.error('attendance refresh failed', error);
+        }
+    }
+
+    socket.onmessage = function(e){
+        try{
+            const data = JSON.parse(e.data);
+            // Face-match and session-close events update the existing roster row without a refresh.
+            if (data.status === 'closed') return;
+            const row = list.querySelector('[data-student-id="' + data.student_id + '"]');
+            if (row) row.querySelector('.attendance-status').textContent = data.status === 'present' ? 'Present' : 'Absent';
+        }catch(err){
+            console.error('invalid message', err);
+        }
+    };
+    refreshAttendance();
+    window.setInterval(refreshAttendance, 2000);
+
+    document.getElementById('end-session').addEventListener('click', async function(){
+        if(!confirm('End this attendance session?')) return;
+        const resp = await fetch('{% url "end_attendance_session" session.session_id %}', {method:'POST', headers: {'X-CSRFToken': getCookie('csrftoken')}});
+        const json = await resp.json();
+        document.getElementById('end-status').textContent = json.message || json.detail || JSON.stringify(json);
+        if(json.status === 'success'){
+            // notify via websocket as well
+            socket.send(JSON.stringify({type:'session_closed', session_id: sessionId}));
+        }
+    });
+
+    function getCookie(name){
+        const v = document.cookie.match('(^|;) ?' + name + '=([^;]*)(;|$)');
+        return v ? v[2] : null;
+    }
+})();
+</script>
+{% endblock %}

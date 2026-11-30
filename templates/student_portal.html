@@ -92,15 +92,220 @@ Total Records:
 
 
 
-<a href="{% url 'student_submissions' %}"
-class="btn btn-success mt-3">
+<div class="card p-4 mt-4">
+	<div class="d-flex justify-content-between align-items-center gap-3">
+		<div>
+			<h4 class="mb-1">Live Attendance</h4>
+			<p class="text-muted mb-0">Give attendance from your main student dashboard.</p>
+		</div>
+		<a href="{% url 'home' %}#live-attendance" class="btn btn-primary">Open Live Attendance</a>
+	</div>
+	<div>
+		<button id="open-attendance" class="btn btn-primary">Give Attendance</button>
+	</div>
 
-Submit Work
+	<div id="attendance-modal" style="display:none; position:fixed; left:0; top:0; right:0; bottom:0; background:rgba(0,0,0,0.6); z-index:9999;">
+		<div style="width:720px; margin:40px auto; background:#fff; padding:16px;">
+			<h5>Verify Attendance (Liveness required)</h5>
+			<p id="challenge-text">Please blink when instructed.</p>
+			<video id="video" width="700" height="525" autoplay muted playsinline style="background:#000"></video>
+			<div class="mt-2">
+				<select id="session-select" class="form-select mb-2"></select>
+				<button id="capture" class="btn btn-success" disabled>Capture & Submit</button>
+				<button id="close-modal" class="btn btn-secondary">Close</button>
+			</div>
+			<div id="att-status" class="mt-2"></div>
+		</div>
+	</div>
+</div>
 
-</a>
+<a href="{% url 'student_submissions' %}" class="btn btn-success mt-3">Submit Work</a>
 
 
 </div>
 
+
+<!-- MediaPipe and liveness logic -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+<script>
+async function fetchActiveSessions(){
+	try{
+		const resp = await fetch('{% url "api_active_attendance_sessions" %}');
+		if(!resp.ok) return [];
+		return await resp.json();
+	}catch(e){
+		return [];
+	}
+}
+
+document.getElementById('open-attendance').addEventListener('click', async function(){
+	const modal = document.getElementById('attendance-modal');
+	modal.style.display = 'block';
+	const video = document.getElementById('video');
+	try{
+		const stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});
+		video.srcObject = stream;
+	}catch(e){
+		alert('Unable to access camera.');
+		return;
+	}
+	const sessions = await fetchActiveSessions();
+	const sel = document.getElementById('session-select');
+	sel.innerHTML = '';
+	sessions.forEach(s => {
+		const opt = document.createElement('option');
+		opt.value = s.session_id;
+		opt.textContent = s.course + ' - ' + s.course_title + ' (' + s.session_id + ')';
+		sel.appendChild(opt);
+	});
+
+	startFaceMesh();
+});
+
+document.getElementById('close-modal').addEventListener('click', function(){
+	const modal = document.getElementById('attendance-modal');
+	modal.style.display = 'none';
+	const video = document.getElementById('video');
+	if(video.srcObject){
+		video.srcObject.getTracks().forEach(t=>t.stop());
+		video.srcObject = null;
+	}
+	stopFaceMesh();
+});
+
+let faceMesh = null;
+let camera = null;
+let blinkDetected = false;
+let blinkState = {closed:false, lastToggle:0, count:0};
+let poseStage = 0;
+let leftTurned = false;
+let rightTurned = false;
+let currentFaceLandmarks = null;
+
+function startFaceMesh(){
+	const video = document.getElementById('video');
+	faceMesh = new FaceMesh({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`});
+	faceMesh.setOptions({
+		maxNumFaces: 1,
+		refineLandmarks: true,
+		minDetectionConfidence: 0.5,
+		minTrackingConfidence: 0.5
+	});
+	faceMesh.onResults(onResults);
+	camera = new Camera(video, {onFrame: async () => { await faceMesh.send({image: video}); }, width: 640, height: 480});
+	camera.start();
+	blinkDetected = false;
+	blinkState = {closed:false, lastToggle:0, count:0};
+	poseStage = 0;
+	leftTurned = false;
+	rightTurned = false;
+	document.getElementById('challenge-text').textContent = 'Please blink once when ready.';
+	document.getElementById('capture').disabled = true;
+}
+
+function stopFaceMesh(){
+	try{ if(camera) camera.stop(); }catch(e){}
+	faceMesh = null; camera = null;
+}
+
+function eyeAspect(landmarks, topIdx, bottomIdx){
+	const t = landmarks[topIdx];
+	const b = landmarks[bottomIdx];
+	return Math.hypot(t.x - b.x, t.y - b.y);
+}
+
+function faceYaw(lm){
+	if(!lm[33] || !lm[263] || !lm[1]) return 0;
+	const leftEye = lm[33];
+	const rightEye = lm[263];
+	const nose = lm[1];
+	const leftDist = Math.abs(nose.x - leftEye.x);
+	const rightDist = Math.abs(nose.x - rightEye.x);
+	return (leftDist - rightDist) / (leftDist + rightDist);
+}
+
+function onResults(results){
+	const statusEl = document.getElementById('att-status');
+	if(!results.multiFaceLandmarks || results.multiFaceLandmarks.length === 0) return;
+	const lm = results.multiFaceLandmarks[0];
+	currentFaceLandmarks = lm;
+	try{
+		const leftEAR = eyeAspect(lm, 159, 145);
+		const rightEAR = eyeAspect(lm, 386, 374);
+		const ear = (leftEAR + rightEAR) / 2;
+		const now = Date.now();
+		if(ear < 0.010 && !blinkState.closed && now - blinkState.lastToggle > 300){
+			blinkState.closed = true; blinkState.lastToggle = now;
+		} else if(ear >= 0.010 && blinkState.closed && now - blinkState.lastToggle > 150){
+			blinkState.closed = false; blinkState.lastToggle = now; blinkState.count += 1;
+			statusEl.textContent = 'Blink detected: ' + blinkState.count;
+			if(blinkState.count >= 1 && poseStage === 0){
+				poseStage = 1;
+				document.getElementById('challenge-text').textContent = 'Now turn your head to the left until the side of your face is visible.';
+			}
+		}
+
+		const yaw = faceYaw(lm);
+		if(poseStage === 1 && yaw > 0.08){
+			leftTurned = true;
+			poseStage = 2;
+			document.getElementById('challenge-text').textContent = 'Good. Now turn your head to the right until the other side is visible.';
+			statusEl.textContent = 'Left turn confirmed. Hold for a moment.';
+		}
+		if(poseStage === 2 && yaw < -0.08){
+			rightTurned = true;
+			poseStage = 3;
+			document.getElementById('challenge-text').textContent = 'Side-angle challenges completed. You may capture.';
+			statusEl.textContent = 'Right turn confirmed. Press Capture when ready.';
+			document.getElementById('capture').disabled = false;
+		}
+		if(poseStage === 1){
+			statusEl.textContent = 'Waiting for left head turn...';
+		} else if(poseStage === 2){
+			statusEl.textContent = 'Waiting for right head turn...';
+		}
+	}catch(e){
+		// ignore landmark errors
+	}
+}
+
+document.getElementById('capture').addEventListener('click', async function(){
+	if(poseStage < 3){ alert('Liveness not confirmed. Please complete the blink and head-turn checks.'); return; }
+	const video = document.getElementById('video');
+	const canvas = document.createElement('canvas');
+	const sourceWidth = video.videoWidth || 640;
+	const sourceHeight = video.videoHeight || 480;
+	const points = currentFaceLandmarks || [];
+	const minX = points.length ? Math.min(...points.map(point => point.x)) * sourceWidth : sourceWidth * .25;
+	const maxX = points.length ? Math.max(...points.map(point => point.x)) * sourceWidth : sourceWidth * .75;
+	const minY = points.length ? Math.min(...points.map(point => point.y)) * sourceHeight : sourceHeight * .15;
+	const maxY = points.length ? Math.max(...points.map(point => point.y)) * sourceHeight : sourceHeight * .85;
+	const paddingX = (maxX - minX) * .65;
+	const paddingY = (maxY - minY) * .8;
+	const sourceX = Math.max(0, minX - paddingX);
+	const sourceY = Math.max(0, minY - paddingY);
+	const sourceRight = Math.min(sourceWidth, maxX + paddingX);
+	const sourceBottom = Math.min(sourceHeight, maxY + paddingY);
+	canvas.width = sourceRight - sourceX;
+	canvas.height = sourceBottom - sourceY;
+	const ctx = canvas.getContext('2d');
+	ctx.drawImage(video, sourceX, sourceY, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
+	const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+	const sessionId = document.getElementById('session-select').value;
+	document.getElementById('att-status').textContent = 'Submitting...';
+	const form = new FormData();
+	form.append('session_id', sessionId);
+	form.append('image', blob, 'attendance-capture.jpg');
+	form.append('liveness', '1');
+	form.append('face_detection_confirmed', '1');
+	const resp = await fetch('/student/attendance/verify/', {method:'POST', body: form});
+	const json = await resp.json();
+	document.getElementById('att-status').textContent = JSON.stringify(json);
+	if(json.status === 'success'){
+		setTimeout(()=>{ document.getElementById('close-modal').click(); }, 1000);
+	}
+});
+</script>
 
 {% endblock %}

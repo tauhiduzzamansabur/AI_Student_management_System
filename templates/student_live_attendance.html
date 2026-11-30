@@ -1,0 +1,237 @@
+{# Browser camera capture and face-verification response UI for live attendance. #}
+<section class="card p-4 mb-4 live-attendance-card" id="live-attendance">
+    <form id="attendance-csrf-form" hidden>{% csrf_token %}</form>
+    <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
+        <div>
+            <span class="section-kicker">Live classroom</span>
+            <h5 class="mb-1 mt-2">Give live attendance</h5>
+            <p class="text-muted mb-0">Choose an enrolled course during its scheduled attendance window.</p>
+        </div>
+        <span class="camera-required-badge">Face verification</span>
+    </div>
+    {% if attendance_sessions or scheduled_courses %}
+        <div class="row g-3 align-items-end">
+            <div class="col-md-7">
+                <label class="form-label" for="dashboard-attendance-course">Course</label>
+                <select id="dashboard-attendance-course" class="form-select">
+                    <option value="">Select scheduled attendance</option>
+                    {% for session in attendance_sessions %}
+                        <option value="{{ session.course.id }}" data-session-id="{{ session.session_id }}" data-start="{{ session.scheduled_start|date:'M d, Y H:i' }}" data-end="{{ session.scheduled_end|date:'M d, Y H:i' }}">
+                            {{ session.course.code }} - {{ session.course.title }} ({{ session.scheduled_start|date:'M d, Y H:i' }} - {{ session.scheduled_end|date:'H:i' }})
+                        </option>
+                    {% endfor %}
+                    {% for course in scheduled_courses %}
+                        <option value="{{ course.id }}" data-start="{{ course.attendance_start_time|time:'H:i' }}" data-end="{{ course.attendance_end_time|time:'H:i' }}">
+                            {{ course.code }} - {{ course.title }} ({{ course.attendance_start_time|time:'H:i' }} - {{ course.attendance_end_time|time:'H:i' }})
+                        </option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-md-5">
+                <button type="button" id="dashboard-start-attendance" class="btn btn-primary w-100">Open camera attendance</button>
+            </div>
+        </div>
+        <div id="dashboard-attendance-status" class="face-status face-status-waiting mt-3" role="status">Select a course to see its attendance time.</div>
+    {% else %}
+        <div class="empty-state">Your administrator has not configured an attendance time for your enrolled courses yet.</div>
+    {% endif %}
+</section>
+
+<section class="card p-4 mb-4" aria-labelledby="attendance-history-title">
+    <h5 id="attendance-history-title" class="mb-3">Attendance List</h5>
+    <div class="table-responsive">
+        <table class="table table-striped align-middle mb-0">
+            <thead><tr><th>Course</th><th>Date</th><th>Status</th><th>Method</th></tr></thead>
+            <tbody id="student-attendance-list">
+                {% for record in live_attendance_records %}
+                <tr data-course-id="{{ record.course_id }}" data-attendance-date="{{ record.date|date:'Y-m-d' }}">
+                    <td>{{ record.course.code }} - {{ record.course.title }}</td>
+                    <td>{{ record.date }}</td>
+                    <td class="student-attendance-status">{% if record.present %}Present{% else %}Absent{% endif %}</td>
+                    <td>{{ record.attendance_method|title }}</td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="4" class="text-muted text-center">No attendance records yet.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<div id="dashboard-attendance-modal" class="attendance-modal" hidden>
+    <div class="attendance-modal-panel">
+        <div class="d-flex justify-content-between align-items-start gap-3 mb-3">
+            <div><h5 class="mb-1">Live attendance verification</h5><p id="dashboard-attendance-challenge" class="text-muted mb-0">Keep one face visible and blink once.</p></div>
+            <button type="button" id="dashboard-attendance-close" class="btn-close" aria-label="Close"></button>
+        </div>
+        <video id="dashboard-attendance-video" autoplay muted playsinline></video>
+        <canvas id="dashboard-attendance-canvas" hidden></canvas>
+        <div id="dashboard-attendance-result" class="face-status face-status-waiting mt-3">Camera starting...</div>
+        <button type="button" id="dashboard-attendance-capture" class="btn btn-primary w-100 mt-2" disabled>Capture and submit</button>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js"></script>
+<script>
+(function () {
+    const courseSelect = document.getElementById('dashboard-attendance-course');
+    const startButton = document.getElementById('dashboard-start-attendance');
+    if (!courseSelect || !startButton) return;
+    const status = document.getElementById('dashboard-attendance-status');
+    const modal = document.getElementById('dashboard-attendance-modal');
+    const closeButton = document.getElementById('dashboard-attendance-close');
+    const video = document.getElementById('dashboard-attendance-video');
+    const canvas = document.getElementById('dashboard-attendance-canvas');
+    const result = document.getElementById('dashboard-attendance-result');
+    const capture = document.getElementById('dashboard-attendance-capture');
+    const challenge = document.getElementById('dashboard-attendance-challenge');
+    let stream = null;
+    let sessionId = null;
+    let faceMesh = null;
+    let faceVisible = false;
+    let blinkSeen = false;
+    let eyesClosed = false;
+    let currentFaceLandmarks = null;
+
+    function upsertStudentAttendance(data) {
+        const list = document.getElementById('student-attendance-list');
+        if (!list || !data.rows || !data.rows.length) return;
+        const rowData = data.rows[0];
+        const existing = list.querySelector('[data-course-id="' + data.course_id + '"][data-attendance-date="' + data.date + '"]');
+        if (existing) {
+            existing.querySelector('.student-attendance-status').textContent = rowData.status;
+            return;
+        }
+        const row = document.createElement('tr');
+        row.dataset.courseId = data.course_id;
+        row.dataset.attendanceDate = data.date;
+        row.innerHTML = '<td>' + data.course + '</td><td>' + data.date + '</td><td class="student-attendance-status">' + rowData.status + '</td><td>Face Recognition</td>';
+        list.prepend(row);
+    }
+
+    async function refreshStudentAttendance(currentSessionId) {
+        if (!currentSessionId) return;
+        try {
+            const response = await fetch('{% url "attendance_session_status" "SESSION_ID" %}'.replace('SESSION_ID', currentSessionId), {credentials: 'same-origin'});
+            const data = await response.json();
+            if (data.status === 'success' && data.rows.length) {
+                upsertStudentAttendance(data);
+            }
+        } catch (error) {
+            console.error('student attendance refresh failed', error);
+        }
+    }
+
+    courseSelect.addEventListener('change', () => {
+        const option = courseSelect.selectedOptions[0];
+        status.textContent = option && option.dataset.start ? `Scheduled window: ${option.dataset.start} - ${option.dataset.end}` : 'Select a scheduled attendance.';
+    });
+
+    async function stopCamera() {
+        if (stream) stream.getTracks().forEach(track => track.stop());
+        stream = null; faceMesh = null;
+        modal.hidden = true;
+        capture.disabled = true;
+        startButton.disabled = false;
+    }
+
+    closeButton.addEventListener('click', stopCamera);
+    startButton.addEventListener('click', async () => {
+        if (!courseSelect.value) { status.textContent = 'Select an enrolled course first.'; return; }
+        startButton.disabled = true;
+        status.className = 'face-status face-status-waiting mt-3';
+        status.textContent = 'Checking the attendance window...';
+        const form = new FormData(); form.append('course_id', courseSelect.value);
+        const selectedOption = courseSelect.selectedOptions[0];
+        if (selectedOption.dataset.sessionId) form.append('session_id', selectedOption.dataset.sessionId);
+        const csrfInput = document.querySelector('#attendance-csrf-form input[name="csrfmiddlewaretoken"]');
+        const csrfToken = csrfInput ? csrfInput.value : '';
+        try {
+            const response = await fetch('{% url "start_scheduled_attendance" %}', {
+                method: 'POST',
+                body: form,
+                credentials: 'same-origin',
+                headers: {'X-CSRFToken': csrfToken, 'X-Requested-With': 'XMLHttpRequest'}
+            });
+            const data = await response.json();
+            if (!response.ok || data.status !== 'success') {
+                throw new Error(data.message || 'Attendance is not available right now.');
+            }
+            sessionId = data.session_id;
+            window.setInterval(() => refreshStudentAttendance(sessionId), 2000);
+            modal.hidden = false;
+            status.textContent = 'Attendance window open. Camera verification can begin.';
+        } catch (error) {
+            status.textContent = error.message || 'Unable to start camera attendance.';
+            status.className = 'face-status face-status-error mt-3';
+            startButton.disabled = false;
+            return;
+        }
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({video: true, audio: false});
+            video.srcObject = stream;
+            await video.play();
+            result.textContent = 'Looking for one face...';
+            if (typeof FaceMesh === 'undefined') { faceVisible = true; capture.disabled = false; return; }
+            faceMesh = new FaceMesh({locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${file}`});
+            faceMesh.setOptions({maxNumFaces: 1, refineLandmarks: true, minDetectionConfidence: .45, minTrackingConfidence: .45});
+            faceMesh.onResults(results => {
+                faceVisible = Boolean(results.multiFaceLandmarks && results.multiFaceLandmarks.length === 1);
+                if (!faceVisible) { result.textContent = 'No face detected. Center your face.'; capture.disabled = true; return; }
+                const landmarks = results.multiFaceLandmarks[0];
+                currentFaceLandmarks = landmarks;
+                const eyeGap = Math.abs(landmarks[159].y - landmarks[145].y) + Math.abs(landmarks[386].y - landmarks[374].y);
+                if (eyeGap < .025) eyesClosed = true;
+                if (eyesClosed && eyeGap >= .025) { blinkSeen = true; eyesClosed = false; }
+                result.textContent = blinkSeen ? 'Face and blink confirmed. Ready.' : 'Face detected. Blink once to verify liveness.';
+                challenge.textContent = blinkSeen ? 'Liveness confirmed. Capture when ready.' : 'Blink once while keeping your face visible.';
+                capture.disabled = !blinkSeen;
+            });
+            const scan = async () => { if (faceMesh && video.readyState >= 2) await faceMesh.send({image: video}); if (stream) requestAnimationFrame(scan); };
+            requestAnimationFrame(scan);
+        } catch (error) { result.textContent = 'Camera could not start. Check camera permission and use localhost or HTTPS.'; result.className = 'face-status face-status-error mt-3'; startButton.disabled = false; }
+    });
+
+    capture.addEventListener('click', async () => {
+        if (!stream || !faceVisible || !blinkSeen) return;
+        const sourceWidth = video.videoWidth || 640;
+        const sourceHeight = video.videoHeight || 480;
+        const points = currentFaceLandmarks || [];
+        const minX = points.length ? Math.min(...points.map(point => point.x)) * sourceWidth : sourceWidth * .25;
+        const maxX = points.length ? Math.max(...points.map(point => point.x)) * sourceWidth : sourceWidth * .75;
+        const minY = points.length ? Math.min(...points.map(point => point.y)) * sourceHeight : sourceHeight * .15;
+        const maxY = points.length ? Math.max(...points.map(point => point.y)) * sourceHeight : sourceHeight * .85;
+        const paddingX = (maxX - minX) * .65;
+        const paddingY = (maxY - minY) * .8;
+        const sourceX = Math.max(0, minX - paddingX);
+        const sourceY = Math.max(0, minY - paddingY);
+        const sourceRight = Math.min(sourceWidth, maxX + paddingX);
+        const sourceBottom = Math.min(sourceHeight, maxY + paddingY);
+        canvas.width = sourceRight - sourceX;
+        canvas.height = sourceBottom - sourceY;
+        canvas.getContext('2d').drawImage(video, sourceX, sourceY, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .9));
+        const form = new FormData(); form.append('session_id', sessionId); form.append('image', blob, 'attendance-capture.jpg'); form.append('liveness', '1'); form.append('face_detection_confirmed', '1');
+        capture.disabled = true;
+        result.className = 'face-status face-status-waiting mt-3';
+        result.textContent = 'Image captured. Matching your face with the registered face...';
+        const csrfToken = document.querySelector('#attendance-csrf-form input[name="csrfmiddlewaretoken"]')?.value || '';
+        try {
+            const response = await fetch('{% url "verify_attendance" %}', {method: 'POST', body: form, credentials: 'same-origin', headers: {'X-CSRFToken': csrfToken}});
+            const data = await response.json();
+            result.textContent = data.message || 'Face verification completed.';
+            if (data.status === 'success' && data.matched && data.attendance_recorded) {
+                result.className = 'face-status face-status-ready mt-3';
+                challenge.textContent = 'Face matched successfully. Your attendance has been recorded.';
+                setTimeout(stopCamera, 1800);
+            } else {
+                result.className = 'face-status face-status-error mt-3';
+                capture.disabled = false;
+            }
+        } catch (error) {
+            result.className = 'face-status face-status-error mt-3';
+            result.textContent = 'Attendance submission failed. Check your connection and try again.';
+        }
+    });
+}());
+</script>

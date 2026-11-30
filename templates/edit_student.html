@@ -117,6 +117,14 @@
 
         </div>
 
+        <div class="mb-3">
+            <label class="form-label">Academic Term</label>
+            <select name="term" class="form-select">
+                <option value="summer" {% if student.term == 'summer' %}selected{% endif %}>Summer</option>
+                <option value="fall" {% if student.term != 'summer' %}selected{% endif %}>Fall</option>
+            </select>
+        </div>
+
 
 
 

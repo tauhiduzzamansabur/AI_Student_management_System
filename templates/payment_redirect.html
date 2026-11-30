@@ -1,0 +1,30 @@
+{% extends 'base.html' %}
+
+{% block title %}Opening Secure Checkout{% endblock %}
+
+{% block content %}
+<div class="container payment-redirect-page">
+    <div class="redirect-card">
+        <div class="secure-mark"><span></span><span></span><span></span></div>
+        <div class="redirect-brand"><span class="redirect-ring">E</span><strong>EduMind</strong></div>
+        <p class="eyebrow">Secure payment</p>
+        <h1>Connecting to SSLCommerz</h1>
+        <p class="redirect-copy">Your secure checkout is being prepared. Please wait while we transfer you to the official payment gateway.</p>
+        <div class="progress-track"><div></div></div>
+        <div class="redirect-status"><span class="status-pulse"></span><span id="redirect-message">Preparing secure session...</span></div>
+        <a class="fallback-link" href="{{ gateway_url }}">Continue manually <span>&#8594;</span></a>
+    </div>
+</div>
+<style>
+.payment-redirect-page { min-height:68vh; display:grid; place-items:center; }.redirect-card { width:min(100%, 510px); padding:48px 42px; text-align:center; background:#fff; border:1px solid #dfe7f0; box-shadow:0 18px 45px rgba(24,58,96,.1); border-radius:10px; }.secure-mark { width:72px; height:72px; margin:0 auto 22px; border-radius:50%; background:#edf6ff; display:flex; align-items:center; justify-content:center; gap:4px; }.secure-mark span { width:7px; height:7px; border-radius:50%; background:#2a79c8; animation:securePulse 1.2s infinite ease-in-out; }.secure-mark span:nth-child(2) { animation-delay:.16s; }.secure-mark span:nth-child(3) { animation-delay:.32s; }.redirect-brand { display:flex; align-items:center; justify-content:center; gap:8px; color:#1269b2; font-size:1.05rem; }.redirect-ring { width:30px; height:30px; border:2px solid #1269b2; border-radius:50%; display:grid; place-items:center; font-weight:800; }.eyebrow { margin:26px 0 8px; color:#6b8bad; text-transform:uppercase; letter-spacing:.12em; font-size:.7rem; font-weight:800; }.redirect-card h1 { font:800 1.45rem Manrope,sans-serif; letter-spacing:0; margin:0 0 12px; }.redirect-copy { color:#718097; line-height:1.6; margin:0 auto 25px; max-width:390px; font-size:.9rem; }.progress-track { height:5px; overflow:hidden; background:#edf1f5; border-radius:99px; }.progress-track div { height:100%; width:45%; background:#2e7dca; border-radius:99px; animation:progressMove 1.5s infinite ease-in-out; }.redirect-status { display:flex; justify-content:center; align-items:center; gap:8px; margin-top:18px; color:#63748a; font-size:.82rem; }.status-pulse { width:8px; height:8px; background:#3aa476; border-radius:50%; animation:statusPulse 1.2s infinite; }.fallback-link { display:inline-block; margin-top:22px; color:#2272bd; font-size:.82rem; text-decoration:none; }.fallback-link span { margin-left:4px; }@keyframes progressMove { 0% { margin-left:-45%; } 100% { margin-left:100%; } }@keyframes securePulse { 0%,80%,100% { transform:scale(.7); opacity:.45; } 40% { transform:scale(1.2); opacity:1; } }@keyframes statusPulse { 0%,100% { box-shadow:0 0 0 0 rgba(58,164,118,.35); } 50% { box-shadow:0 0 0 6px rgba(58,164,118,0); } }
+</style>
+<script>
+(function () {
+    var messages = ['Preparing secure session...', 'Connecting to SSLCommerz...', 'Almost ready...'];
+    var index = 0;
+    var message = document.getElementById('redirect-message');
+    setInterval(function () { index = (index + 1) % messages.length; message.textContent = messages[index]; }, 850);
+    setTimeout(function () { window.location.href = '{{ gateway_url|escapejs }}'; }, 900);
+}());
+</script>
+{% endblock %}

@@ -1,0 +1,82 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Student Payment{% endblock %}
+
+{% block content %}
+<div class="container py-4 payment-page">
+    <div class="gateway-shell mb-4">
+        <div class="gateway-topbar"><button type="button" class="back-button" aria-label="Go back">&#8249;</button><div class="gateway-brand"><span class="brand-ring">E</span><strong>EduMind</strong></div><span class="gateway-secure">SSLCommerz secure checkout</span></div>
+        <div class="gateway-title"><h1>Complete your payment</h1><span>{{ student.full_name }} &middot; {{ student.student_id }}</span></div>
+    </div>
+
+    <div class="row g-4 align-items-start">
+        <div class="col-lg-7">
+            <div class="payment-panel">
+                <div class="method-tabs" role="tablist"><button class="method-tab active" data-method="cards" type="button">CARDS</button><button class="method-tab" data-method="mobile" type="button">MOBILE BANKING</button><button class="method-tab" data-method="bank" type="button">NET BANKING</button></div>
+                <section class="method-view active" data-view="cards"><div class="provider-strip"><strong>VISA</strong><b class="mastercard">●●</b><strong>amex</strong><span>Other Cards</span></div><div class="card-preview"><div class="chip"></div><span class="card-dots">•••• &nbsp; •••• &nbsp; •••• &nbsp; ••••</span><small>Secure card payment</small></div></section>
+                <section class="method-view" data-view="mobile"><p class="method-heading">Select your mobile banking provider</p><div class="provider-grid"><button type="button"><b class="bkash">bKash</b></button><button type="button"><b class="nagad">নগদ</b></button><button type="button"><b class="rocket">Rocket</b></button><button type="button"><b class="upay">upay</b></button></div></section>
+                <section class="method-view" data-view="bank"><p class="method-heading">Select your bank</p><div class="bank-grid"><button type="button">AB Bank</button><button type="button">MTB</button><button type="button">City Bank</button><button type="button">Prime Bank</button><button type="button">EBL</button><button type="button">DBBL</button></div></section>
+                <div class="gateway-note"><span class="secure-dot"></span><span>Card details, OTP and PIN are entered only on the official SSLCommerz page. They are never stored by EduMind.</span></div>
+                <form method="post" class="payment-form mt-4">
+                    {% csrf_token %}
+                    <input type="hidden" name="payment_method" id="payment-method" value="cards">
+                    <label for="customer_phone" class="form-label fw-semibold">Mobile number for payment</label>
+                    <input id="customer_phone" name="customer_phone" type="tel" class="form-control mb-1" value="{{ customer_phone }}" placeholder="01XXXXXXXXX" pattern="[+0-9 ]{10,16}" required>
+                    <p class="text-muted small mb-3">Mobile banking OTP will go to the number registered with your selected wallet.</p>
+                    <label for="amount" class="form-label fw-semibold">Amount to pay <span class="text-muted fw-normal">(BDT)</span></label>
+                    <div class="amount-input"><span>BDT</span><input id="amount" name="amount" type="number" min="10" step="0.01" placeholder="0.00" required></div>
+                    <div class="quick-amounts" aria-label="Quick amount selection">
+                        <button type="button" data-amount="1000">BDT 1,000</button>
+                        <button type="button" data-amount="2500">BDT 2,500</button>
+                        <button type="button" data-amount="5000">BDT 5,000</button>
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-lg w-100 mt-4">PAY <span id="pay-amount">0.00</span> BDT <span aria-hidden="true">&#8594;</span></button>
+                    {% if sandbox %}<p class="sandbox-label mb-0 mt-3">Sandbox mode is enabled for testing.</p>{% endif %}
+                </form>
+            </div>
+        </div>
+        <div class="col-lg-5">
+            <div class="payment-summary">
+                <div class="panel-kicker">How it works</div>
+                <ol>
+                    <li><span>01</span><div><strong>Enter amount</strong><small>Use the amount requested by your institute.</small></div></li>
+                    <li><span>02</span><div><strong>Select payment method</strong><small>SSLCommerz will show available cards and mobile wallets.</small></div></li>
+                    <li><span>03</span><div><strong>Confirm securely</strong><small>Complete OTP or PIN verification with your provider.</small></div></li>
+                </ol>
+            </div>
+        </div>
+    </div>
+
+    <section class="payment-history mt-5">
+        <div class="d-flex align-items-center justify-content-between mb-3"><h2 class="h5 mb-0">Recent payments</h2><span class="text-muted small">Your records</span></div>
+        <div class="table-responsive">
+            <table class="table align-middle">
+                <thead><tr><th>Transaction</th><th>Amount</th><th>Method</th><th>Status</th><th>Date</th></tr></thead>
+                <tbody>
+                {% for payment in payments %}
+                    <tr><td class="fw-semibold">{{ payment.transaction_id }}</td><td>BDT {{ payment.amount }}</td><td>{{ payment.payment_method|default:'SSLCommerz' }}</td><td><span class="status status-{{ payment.status }}">{{ payment.get_status_display }}</span></td><td>{{ payment.created_at|date:'d M Y, h:i A' }}</td></tr>
+                {% empty %}<tr><td colspan="5" class="text-center text-muted py-4">No payment records yet.</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+</div>
+<style>
+.payment-page { max-width: 1120px; }
+.gateway-shell { background:#fff; border:1px solid #dfe6ef; box-shadow:0 8px 25px rgba(21,54,91,.06); }
+.gateway-topbar { height:64px; padding:0 22px; display:flex; align-items:center; border-bottom:1px solid #edf1f5; gap:16px; }
+.back-button { border:0; background:transparent; font-size:2rem; line-height:1; color:#26384e; }.gateway-brand { display:flex; align-items:center; gap:8px; color:#0968b6; font-size:1.05rem; }.brand-ring { border:2px solid #1473c8; width:31px; height:31px; border-radius:50%; display:grid; place-items:center; font-weight:800; }.gateway-secure { margin-left:auto; color:#7b899b; font-size:.76rem; }.gateway-title { padding:22px 30px; display:flex; justify-content:space-between; align-items:center; }.gateway-title h1 { margin:0; font:800 1.35rem Manrope,sans-serif; letter-spacing:0; }.gateway-title span { color:#78879b; font-size:.82rem; }
+.payment-student-chip span,.panel-kicker,.sandbox-label { font-size:.72rem; letter-spacing:.08em; text-transform:uppercase; color:#6680a3; }
+.payment-panel,.payment-summary { background:#fff; border:1px solid #e4eaf2; border-radius:8px; padding:28px; box-shadow:0 12px 30px rgba(28,57,91,.06); }
+.method-tabs { display:grid; grid-template-columns:repeat(3,1fr); background:#5b96db; margin:-28px -28px 22px; }.method-tab { border:0; color:#fff; background:transparent; padding:13px 7px; font-size:.73rem; font-weight:700; }.method-tab.active { background:#347ecb; box-shadow:inset 0 -3px #fff; }.method-view { display:none; min-height:150px; }.method-view.active { display:block; }.provider-strip { display:flex; align-items:center; gap:16px; color:#2362a4; padding:12px 2px; }.provider-strip span { color:#8492a3; font-size:.78rem; }.mastercard { color:#e8493e; letter-spacing:-5px; }.card-preview { height:92px; border-radius:7px; background:linear-gradient(110deg,#263f5c,#5c8ec4); color:#fff; padding:18px 20px; display:flex; flex-direction:column; gap:9px; }.chip { width:26px; height:18px; background:#d9bd72; border-radius:3px; }.card-dots { letter-spacing:.12em; font-size:.9rem; }.card-preview small { opacity:.72; }.method-heading { color:#78879b; font-size:.82rem; margin-bottom:12px; }.provider-grid,.bank-grid { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; }.provider-grid button,.bank-grid button { border:1px solid #e1e6ed; background:#fff; min-height:58px; border-radius:5px; color:#495d75; }.provider-grid button:hover,.bank-grid button:hover { border-color:#4389d2; background:#f3f8ff; }.bkash { color:#d72568; }.nagad { color:#ef6b2e; }.rocket { color:#6d43a1; }.upay { color:#178e72; }
+.gateway-note { background:#f7fafc; border-radius:6px; padding:12px; color:#617187; font-size:.83rem; display:flex; gap:10px; }.secure-dot { width:9px; height:9px; flex:none; margin-top:4px; border-radius:50%; background:#35a879; }
+.amount-input { display:flex; align-items:center; border:1px solid #cfd9e7; border-radius:6px; overflow:hidden; }.amount-input span { padding:12px; background:#f3f6fa; color:#607086; font-weight:700; font-size:.8rem; }.amount-input input { border:0; outline:0; padding:12px; width:100%; font-size:1.15rem; }.quick-amounts { display:flex; gap:8px; margin-top:10px; }.quick-amounts button { border:1px solid #d5dfeb; background:#fff; color:#38628f; border-radius:5px; padding:6px 10px; font-size:.8rem; }.quick-amounts button:hover { background:#eef5ff; }.payment-summary ol { list-style:none; padding:0; margin:18px 0 0; }.payment-summary li { display:flex; gap:14px; padding:15px 0; border-bottom:1px solid #edf1f5; }.payment-summary li:last-child { border-bottom:0; }.payment-summary li>span { color:#2875d0; font-weight:800; }.payment-summary small { display:block; color:#75849a; margin-top:3px; }.status { border-radius:99px; padding:5px 9px; font-size:.74rem; font-weight:700; }.status-paid { background:#e4f7ed; color:#1c8156; }.status-pending,.status-initiated { background:#fff4d8; color:#9a6a00; }.status-failed,.status-cancelled { background:#fde8e8; color:#af3333; }
+@media (max-width: 700px) { .gateway-topbar { padding:0 12px; }.gateway-secure { display:none; }.gateway-title { padding:18px; display:block; }.gateway-title span { display:block; margin-top:6px; }.payment-panel,.payment-summary { padding:20px; }.method-tabs { margin:-20px -20px 20px; }.provider-grid,.bank-grid { grid-template-columns:repeat(2,1fr); } }
+</style>
+<script>
+document.querySelectorAll('[data-amount]').forEach(function (button) { button.addEventListener('click', function () { document.getElementById('amount').value = button.dataset.amount; document.getElementById('pay-amount').textContent = Number(button.dataset.amount).toFixed(2); }); });
+document.getElementById('amount').addEventListener('input', function () { document.getElementById('pay-amount').textContent = Number(this.value || 0).toFixed(2); });
+document.querySelectorAll('.method-tab').forEach(function (tab) { tab.addEventListener('click', function () { document.querySelectorAll('.method-tab,.method-view').forEach(function (item) { item.classList.remove('active'); }); tab.classList.add('active'); document.querySelector('[data-view="' + tab.dataset.method + '"]').classList.add('active'); document.getElementById('payment-method').value = tab.dataset.method; }); });
+</script>
+{% endblock %}

@@ -1,24 +1,23 @@
 {% extends 'base.html' %}
 
-{% block title %}Assignment Marks{% endblock %}
+{% block title %}Create Assignments{% endblock %}
 
 {% block content %}
 <div class="container py-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <div>
-            <h2 class="fw-bold mb-1">Assignment Marks</h2>
-            <p class="text-muted mb-0">Upload assignment details and enter marks for each enrolled student.</p>
+            <h2 class="fw-bold mb-1">Create Assignments</h2>
+            <p class="text-muted mb-0">Create assignments, review submitted papers online, and enter marks.</p>
         </div>
         <a href="{% url 'home' %}" class="btn btn-outline-secondary">Back to Dashboard</a>
     </div>
 
     <div class="card shadow-sm p-4 mb-4">
-        <form method="post" class="row g-3 align-items-end">
+        <form method="post" enctype="multipart/form-data" class="row g-3 align-items-end">
             {% csrf_token %}
-            <input type="hidden" name="action" value="create_assignment">
             <div class="col-md-3">
                 <label class="form-label">Course</label>
-                <select name="course_id" class="form-select" onchange="this.form.submit()">
+                <select name="course_id" class="form-select" onchange="this.form.submit()" required>
                     <option value="">Select course</option>
                     {% for course in courses %}
                         <option value="{{ course.id }}" {% if selected_course and selected_course.id == course.id %}selected{% endif %}>{{ course.code }} - {{ course.title }}{% if course.section %} (Section {{ course.section }}){% endif %}</option>
@@ -34,34 +33,38 @@
                     {% endfor %}
                 </select>
             </div>
-            <div class="col-md-2">
-                <label class="form-label">Title</label>
-                <input type="text" name="title" class="form-control" required>
-            </div>
-            <div class="col-md-2">
-                <label class="form-label">Description</label>
-                <input type="text" name="description" class="form-control">
-            </div>
-            <div class="col-md-2">
-                <label class="form-label">Due Date</label>
-                <input type="date" name="due_date" class="form-control" required>
-            </div>
-            <div class="col-md-2">
-                <button type="submit" class="btn btn-primary w-100">Create Assignment</button>
-            </div>
+            <div class="col-md-3"><button type="submit" name="action" value="load" class="btn btn-primary w-100">Load Students</button></div>
         </form>
     </div>
 
-    {% if selected_course and students %}
+    <div class="card shadow-sm p-4 mb-4">
+        <h5 class="mb-3">Create Assignment</h5>
+        <form method="post" class="row g-3 align-items-end">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="create_assignment">
+            <input type="hidden" name="course_id" value="{{ selected_course.id }}">
+            <div class="col-md-4"><label class="form-label">Assignment title</label><input name="title" class="form-control" placeholder="Machine Learning Project" required></div>
+            <div class="col-md-3"><label class="form-label">Due date</label><input type="date" name="due_date" class="form-control" required></div>
+            <div class="col-md-5"><label class="form-label">Instructions</label><input name="description" class="form-control" placeholder="Submit your completed work"></div>
+            <div class="col-md-4"><label class="form-label">Assignment attachment</label><input type="file" name="assignment_file" class="form-control" accept=".pdf,.doc,.docx,.jpg,.jpeg"></div>
+            <div class="col-12"><button class="btn btn-success" type="submit" {% if not selected_course %}disabled{% endif %}>Create Assignment</button></div>
+        </form>
+    </div>
+
+    {% if assignments %}<div class="card shadow-sm p-4 mb-4"><h5 class="mb-3">Created Assignments</h5><div class="row g-2">{% for assignment in assignments %}<div class="col-md-6"><div class="period-banner d-flex justify-content-between align-items-center gap-2"><form method="post" class="d-flex justify-content-between align-items-center flex-grow-1">{% csrf_token %}<input type="hidden" name="course_id" value="{{ assignment.course_id }}"><input type="hidden" name="assignment_id" value="{{ assignment.id }}"><span><strong>{{ assignment.title }}</strong><br><small>{{ assignment.course.code }}{% if assignment.due_date %} · Due {{ assignment.due_date }}{% endif %}</small></span><button name="action" value="load" class="btn btn-sm btn-primary">View submissions</button></form><form method="post" onsubmit="return confirm('Delete this assignment and its submitted papers?');">{% csrf_token %}<input type="hidden" name="course_id" value="{{ assignment.course_id }}"><input type="hidden" name="assignment_id" value="{{ assignment.id }}"><button name="action" value="delete_assignment" class="btn btn-sm btn-outline-danger">Delete</button></form></div></div>{% endfor %}</div></div>{% endif %}
+
+    {% if selected_course and students and not selected_assignment %}
     <div class="card shadow-sm p-4">
         <h5 class="mb-3">{{ selected_course.code }} - {{ selected_course.title }}</h5>
         <form method="post" enctype="multipart/form-data">
             {% csrf_token %}
             <input type="hidden" name="course_id" value="{{ selected_course.id }}">
-            <input type="hidden" name="assignment_name" value="{{ request.POST.assignment_name }}">
+            <input type="hidden" name="assignment_id" value="{{ selected_assignment.id }}">
+            <input type="hidden" name="assignment_name" value="{% if selected_assignment %}{{ selected_assignment.title }}{% else %}{{ request.POST.assignment_name }}{% endif %}">
             <input type="hidden" name="date" value="{{ request.POST.date }}">
             <input type="hidden" name="due_date" value="{{ request.POST.due_date }}">
             <div class="mb-3">
+                {% if selected_assignment %}<div class="period-banner mb-3">Marking submitted papers for <strong>{{ selected_assignment.title }}</strong>. {{ submissions|length }} paper(s) submitted.</div>{% endif %}
                 <label class="form-label">Assignment File (PDF/Word)</label>
                 <input type="file" name="attachment" class="form-control" accept=".pdf,.doc,.docx">
             </div>
@@ -78,8 +81,8 @@
                         {% for student in students %}
                         <tr>
                             <td>{{ student.full_name }}<br><small class="text-muted">{{ student.student_id }}</small></td>
-                            <td><input type="number" name="score" class="form-control" min="0" step="0.1"></td>
-                            <td><input type="number" name="max_score" class="form-control" min="0" step="0.1" value="100"></td>
+                            <td><input type="number" name="score" class="form-control" min="0" step="0.1" value="{% if student.existing_assignment_grade %}{{ student.existing_assignment_grade.score }}{% endif %}"></td>
+                            <td><input type="number" name="max_score" class="form-control" min="0" step="0.1" value="{% if student.existing_assignment_grade %}{{ student.existing_assignment_grade.max_score }}{% else %}100{% endif %}"></td>
                             <input type="hidden" name="student_ids" value="{{ student.id }}">
                         </tr>
                         {% endfor %}
@@ -91,5 +94,7 @@
         </form>
     </div>
     {% endif %}
+
+    {% if selected_course %}{% include 'teacher_submission_review.html' %}{% endif %}
 </div>
 {% endblock %}

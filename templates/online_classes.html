@@ -1,0 +1,28 @@
+{% extends 'base.html' %}
+{# Teacher schedule form and student/teacher class list. View data comes from accounts.views.online_classes. #}
+{% block title %}Online Classes{% endblock %}
+{% block content %}
+<div class="container py-4">
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <div><h2>Online classes</h2><p class="text-muted mb-0">Scheduled classes for your assigned or enrolled courses.</p></div>
+    <a class="btn btn-outline-secondary" href="{% url 'home' %}">Dashboard</a>
+  </div>
+  {% if teacher %}
+  <div class="card p-4 mb-4">
+    <h5>Schedule a class</h5>
+    <form method="post" class="row g-3">{% csrf_token %}
+      <div class="col-md-4"><label class="form-label">Title</label><input name="title" class="form-control" required></div>
+      <div class="col-md-4"><label class="form-label">Course</label><select name="course_id" class="form-select" required><option value="">Select assigned course</option>{% for course in courses %}<option value="{{ course.id }}">{{ course.code }} - {{ course.title }}</option>{% endfor %}</select></div>
+      <div class="col-md-2"><label class="form-label">Starts</label><input type="datetime-local" name="scheduled_start" class="form-control" required></div>
+      <div class="col-md-2"><label class="form-label">Ends</label><input type="datetime-local" name="scheduled_end" class="form-control" required></div>
+      <div class="col-12"><button class="btn btn-primary">Schedule online class</button></div>
+    </form>
+  </div>
+  {% endif %}
+  <div class="card p-4"><h5 class="mb-3">{% if student %}Class notifications{% else %}Your scheduled classes{% endif %}</h5>
+    {% if classes %}<div class="table-responsive"><table class="table align-middle"><thead><tr><th>Class</th><th>Course</th><th>Time</th><th>Status</th><th></th></tr></thead><tbody>
+    {% for online_class in classes %}<tr><td>{{ online_class.title }}</td><td>{{ online_class.course.code }} - {{ online_class.course.title }}</td><td>{{ online_class.scheduled_start|date:'M d, Y H:i' }} - {{ online_class.scheduled_end|date:'H:i' }}</td><td>{% if online_class.recording %}<span class="text-success">Recorded</span>{% elif online_class.is_live %}<span class="text-primary">Live</span>{% else %}<span class="text-muted">Scheduled</span>{% endif %}</td><td><a class="btn btn-sm btn-primary" href="{% url 'online_class_room' online_class.id %}">Open class</a>{% if online_class.recording %}<a class="btn btn-sm btn-outline-secondary ms-1" href="{% url 'online_class_recording' online_class.id %}">Recording</a>{% endif %}</td></tr>{% endfor %}
+    </tbody></table></div>{% else %}<p class="text-muted mb-0">No online classes are scheduled for your courses.</p>{% endif %}
+  </div>
+</div>
+{% endblock %}

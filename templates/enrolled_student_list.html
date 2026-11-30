@@ -22,9 +22,10 @@ Enrolled Students
                         <th>Student ID</th>
                         <th>Name</th>
                         <th>Department</th>
-                        <th>Semester</th>
+                        <th>Academic Period</th>
                         <th>Courses</th>
                         <th>Total Courses</th>
+                        <th>Face Recognition</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -33,7 +34,7 @@ Enrolled Students
                             <td>{{ student.student_id }}</td>
                             <td>{{ student.full_name }}</td>
                             <td>{{ student.department }}</td>
-                            <td>{{ student.semester }}</td>
+                            <td>Semester {{ student.semester }} - {{ student.get_term_display }}</td>
                             <td>
                                 {% if student.courses.exists %}
                                     <ul class="mb-0">
@@ -46,10 +47,11 @@ Enrolled Students
                                 {% endif %}
                             </td>
                             <td>{{ student.courses.count }}</td>
+                            <td><a href="{% url 'admin_face_enroll' student.id %}" class="btn btn-sm {% if student.face_encoding %}btn-outline-primary{% else %}btn-warning{% endif %}">{% if student.face_encoding %}Recapture face{% else %}Enroll face{% endif %}</a></td>
                         </tr>
                     {% empty %}
                         <tr>
-                            <td colspan="6" class="text-center text-muted">No enrolled students found.</td>
+                            <td colspan="7" class="text-center text-muted">No enrolled students found.</td>
                         </tr>
                     {% endfor %}
                 </tbody>

@@ -1,16 +1,18 @@
 {% extends 'base.html' %}
 
-{% block title %}Exam Results{% endblock %}
+{% block title %}Create Exams{% endblock %}
 
 {% block content %}
 <div class="container py-4">
     <div class="d-flex justify-content-between align-items-center mb-4">
         <div>
-            <h2 class="fw-bold mb-1">Exam Results</h2>
-            <p class="text-muted mb-0">Enter mid-term, final-term, and semester exam results for each course.</p>
+            <h2 class="fw-bold mb-1">Create Exams</h2>
+            <p class="text-muted mb-0">Select Mid Term or Final Term, then review submitted answer sheets and enter marks.</p>
         </div>
         <a href="{% url 'home' %}" class="btn btn-outline-secondary">Back to Dashboard</a>
     </div>
+
+    <div class="period-banner mb-4">Active period: <strong>{{ active_period.get_term_display }} - {{ active_period.academic_year }} - S{{ active_period.semester }}</strong></div>
 
     <div class="card shadow-sm p-4 mb-4">
         <form method="post" class="row g-3 align-items-end">
@@ -38,7 +40,6 @@
                 <select name="exam_type" class="form-select">
                     <option value="mid_term">Mid Term</option>
                     <option value="final_term">Final Term</option>
-                    <option value="semester">Semester</option>
                 </select>
             </div>
             <div class="col-md-2">
@@ -47,42 +48,43 @@
         </form>
     </div>
 
-    {% if selected_course and students %}
-    <div class="card shadow-sm p-4">
-        <h5 class="mb-3">{{ selected_course.code }} - {{ selected_course.title }}</h5>
-        <form method="post">
+    <div class="card shadow-sm p-4 mb-4">
+        <h5 class="mb-3">Create Exam</h5>
+        <form method="post" enctype="multipart/form-data" class="row g-3 align-items-end">
             {% csrf_token %}
+            <input type="hidden" name="action" value="create_exam">
             <input type="hidden" name="course_id" value="{{ selected_course.id }}">
-            <input type="hidden" name="exam_type" value="{{ request.POST.exam_type|default:'mid_term' }}">
-            <div class="table-responsive">
-                <table class="table table-striped align-middle">
-                    <thead>
-                        <tr>
-                            <th>Student</th>
-                            <th>Marks</th>
-                            <th>Total</th>
-                            <th>Grade</th>
-                            <th>Remarks</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for student in students %}
-                        <tr>
-                            <td>{{ student.full_name }}<br><small class="text-muted">{{ student.student_id }}</small></td>
-                            <td><input type="number" name="marks_obtained" class="form-control" min="0" step="0.1"></td>
-                            <td><input type="number" name="total_marks" class="form-control" min="0" step="0.1" value="100"></td>
-                            <td><input type="text" name="grade_letter" class="form-control" maxlength="5"></td>
-                            <td><input type="text" name="remarks" class="form-control"></td>
-                            <input type="hidden" name="student_ids" value="{{ student.id }}">
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-            <input type="hidden" name="action" value="save">
-            <button type="submit" class="btn btn-success">Save Exam Results</button>
+            <div class="col-md-4"><label class="form-label">Exam title</label><input name="title" class="form-control" placeholder="Machine Learning Mid Term" required></div>
+            <div class="col-md-3"><label class="form-label">Submission deadline</label><input type="date" name="due_date" class="form-control"></div>
+            <div class="col-md-5"><label class="form-label">Instructions</label><input name="instructions" class="form-control" placeholder="Upload one answer sheet"></div>
+            <div class="col-md-3"><label class="form-label">Exam type</label><select name="exam_type" class="form-select"><option value="mid_term">Mid Term</option><option value="final_term">Final Term</option></select></div>
+            <div class="col-md-4"><label class="form-label">Question paper</label><input type="file" name="exam_file" class="form-control" accept=".pdf,.doc,.docx,.jpg,.jpeg"></div>
+            <div class="col-12"><button class="btn btn-success" type="submit" {% if not selected_course %}disabled{% endif %}>Create Exam</button></div>
         </form>
     </div>
+
+    {% if exams %}<div class="card shadow-sm p-4 mb-4"><h5 class="mb-3">Created Exams</h5><div class="row g-2">{% for exam in exams %}<div class="col-md-6"><div class="period-banner d-flex justify-content-between align-items-center gap-2"><form method="post" class="d-flex justify-content-between align-items-center flex-grow-1">{% csrf_token %}<input type="hidden" name="course_id" value="{{ exam.course_id }}"><input type="hidden" name="exam_id" value="{{ exam.id }}"><input type="hidden" name="exam_type" value="{{ exam.exam_type }}"><span><strong>{{ exam.title }}</strong><br><small>{{ exam.get_exam_type_display }}{% if exam.due_date %} · Due {{ exam.due_date }}{% endif %}</small></span><button name="action" value="load" class="btn btn-sm btn-primary">View submissions</button></form><form method="post" onsubmit="return confirm('Delete this exam and its answer sheets?');">{% csrf_token %}<input type="hidden" name="course_id" value="{{ exam.course_id }}"><input type="hidden" name="exam_id" value="{{ exam.id }}"><button name="action" value="delete_exam" class="btn btn-sm btn-outline-danger">Delete</button></form></div></div>{% endfor %}</div></div>{% endif %}
+
+    {% if selected_course %}
+    <div class="card shadow-sm p-4">
+        <h5 class="mb-2">{{ selected_course.code }} - {{ selected_course.title }}</h5>
+        <p class="text-muted">{% if selected_exam %}{{ selected_exam.title }}{% else %}{{ request.POST.exam_type|default:'mid_term' }}{% endif %}: {{ submissions|length }} submitted.</p>
+        {% if submissions %}
+            <div class="table-responsive"><table class="table table-striped align-middle">
+                <thead><tr><th>Student</th><th>Submitted</th><th>Marks</th><th>Review</th></tr></thead>
+                <tbody>{% for submission in submissions %}<tr>
+                    <td>{{ submission.student.full_name }}<br><small class="text-muted">{{ submission.student.student_id }}</small></td>
+                    <td>{{ submission.submitted_on }}</td>
+                    <td><form method="post" class="d-flex gap-1">
+                        {% csrf_token %}<input type="hidden" name="action" value="mark_submission"><input type="hidden" name="course_id" value="{{ selected_course.id }}"><input type="hidden" name="exam_type" value="{{ request.POST.exam_type|default:'mid_term' }}"><input type="hidden" name="submission_id" value="{{ submission.id }}">
+                        <input type="number" name="marks" class="form-control form-control-sm" min="0" step="0.1" value="{% if submission.assignment_mark %}{{ submission.assignment_mark.marks }}{% endif %}" placeholder="Marks" required><input type="number" name="total_marks" class="form-control form-control-sm" value="{% if submission.existing_exam_result %}{{ submission.existing_exam_result.total_marks }}{% else %}100{% endif %}" min="0.1" step="0.1"><button class="btn btn-sm btn-success">Save</button>
+                    </form></td>
+                    <td><a href="{% url 'submission_review' submission.id %}" target="_blank" class="btn btn-sm btn-primary">Open paper</a></td>
+                </tr>{% endfor %}</tbody>
+            </table></div>
+        {% else %}<div class="empty-state">No {{ request.POST.exam_type|default:'mid_term' }} answer sheets have been submitted yet.</div>{% endif %}
+    </div>
     {% endif %}
+
 </div>
 {% endblock %}

@@ -47,13 +47,23 @@
 
         <div class="mb-3">
             <label class="form-label">Semester</label>
-            <input type="number" name="semester" class="form-control" required>
+            <input type="number" name="semester" class="form-control" min="1" max="12" required>
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label">Academic Term</label>
+            <select name="term" class="form-select" required>
+                <option value="summer" {% if term == 'summer' %}selected{% endif %}>Summer</option>
+                <option value="fall" {% if term != 'summer' %}selected{% endif %}>Fall</option>
+            </select>
         </div>
 
         <div class="mb-3">
             <label class="form-label">Admission Date</label>
             <input type="date" name="admission_date" class="form-control" required>
         </div>
+
+        
 
         <button type="submit" class="btn btn-success">Add Student</button>
     </form>

@@ -13,7 +13,7 @@
                 <div class="alert alert-danger">{{ error_message }}</div>
             {% endif %}
 
-            <form method="post">
+            <form method="post" enctype="multipart/form-data">
                 {% csrf_token %}
                 <div class="mb-3">
                     <label class="form-label">Student ID</label>
@@ -38,10 +38,34 @@
                 </div>
                 <div class="mb-3">
                     <label class="form-label">Register As</label>
-                    <select name="role" class="form-select" required>
+                    <select id="role-select" name="role" class="form-select" required>
                         <option value="student" {% if role == 'student' %}selected{% endif %}>Student</option>
                         <option value="teacher" {% if role == 'teacher' %}selected{% endif %}>Teacher</option>
                     </select>
+                </div>
+                <div id="face-enrollment-section" class="mb-3">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <label class="form-label mb-0 fw-bold">Live Face Enrollment</label>
+                        <span class="camera-required-badge">Camera required</span>
+                    </div>
+                    <div class="camera-enrollment">
+                        <video id="registration-camera" autoplay muted playsinline></video>
+                        <canvas id="registration-canvas" hidden></canvas>
+                        <canvas id="face-overlay" aria-hidden="true"></canvas>
+                        <div class="camera-overlay" aria-hidden="true"></div>
+                        <div id="camera-off-message" class="camera-off-message">Camera is off<br><small>Click Open camera below</small></div>
+                    </div>
+                    <div id="face-status" class="face-status face-status-waiting" role="status">Open the camera and position one face inside the frame.</div>
+                    <div class="d-flex flex-wrap gap-2 mt-2">
+                        <button type="button" id="start-camera" class="btn btn-primary camera-open-button">Open camera</button>
+                        <button type="button" id="capture-face" class="btn btn-primary" disabled>Capture live face</button>
+                    </div>
+                    <div id="capture-preview" class="capture-preview mt-3" hidden>
+                        <img id="captured-face" alt="Captured face preview">
+                        <span>Live face captured. Continue registration.</span>
+                    </div>
+                    <input type="file" id="face-image-fallback" name="face_image" accept="image/*" class="form-control mt-3" aria-label="Use a face image file instead">
+                    <input type="hidden" id="face-detection-confirmed" name="face_detection_confirmed" value="0">
                 </div>
                 <button type="submit" class="btn btn-primary w-100">Register</button>
             </form>
@@ -52,4 +76,154 @@
         </div>
     </div>
 </div>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/face_detection.js"></script>
+<script>
+(function () {
+    const role = document.getElementById('role-select');
+    const section = document.getElementById('face-enrollment-section');
+    const video = document.getElementById('registration-camera');
+    const canvas = document.getElementById('registration-canvas');
+    const overlay = document.getElementById('face-overlay');
+    const overlayContext = overlay.getContext('2d');
+    const startButton = document.getElementById('start-camera');
+    const captureButton = document.getElementById('capture-face');
+    const status = document.getElementById('face-status');
+    const fallback = document.getElementById('face-image-fallback');
+    const preview = document.getElementById('capture-preview');
+    const capturedFace = document.getElementById('captured-face');
+    const cameraOffMessage = document.getElementById('camera-off-message');
+    const detectionConfirmed = document.getElementById('face-detection-confirmed');
+    let stream = null;
+    let faceDetector = null;
+    let faceVisible = false;
+    let currentDetection = null;
+
+    function setStatus(message, state) {
+        status.textContent = message;
+        status.className = 'face-status face-status-' + state;
+    }
+
+    function updateRole() {
+        const isStudent = role.value === 'student';
+        section.hidden = !isStudent;
+        if (!isStudent && stream) stream.getTracks().forEach(track => track.stop());
+    }
+
+    function getRelativeBox(detection) {
+        if (!detection) return null;
+        if (detection.locationData && detection.locationData.relativeBoundingBox) {
+            return detection.locationData.relativeBoundingBox;
+        }
+        const box = detection.boundingBox;
+        if (!box) return null;
+        if (typeof box.xMin === 'number') return box;
+        if (typeof box.xCenter === 'number') {
+            return {
+                xMin: box.xCenter - box.width / 2,
+                yMin: box.yCenter - box.height / 2,
+                width: box.width,
+                height: box.height,
+            };
+        }
+        return null;
+    }
+
+    function drawOverlay(detection) {
+        if (!detection || !video.videoWidth) { overlayContext.clearRect(0, 0, overlay.width, overlay.height); return; }
+        overlay.width = video.videoWidth;
+        overlay.height = video.videoHeight;
+        overlayContext.clearRect(0, 0, overlay.width, overlay.height);
+        const box = getRelativeBox(detection);
+        if (!box) return;
+        const left = box.xMin * overlay.width;
+        const top = box.yMin * overlay.height;
+        const right = left + box.width * overlay.width;
+        const bottom = top + box.height * overlay.height;
+        overlayContext.strokeStyle = '#9be36d';
+        overlayContext.lineWidth = Math.max(3, overlay.width / 320);
+        overlayContext.strokeRect(left, top, right - left, bottom - top);
+    }
+
+    async function startCamera() {
+        try {
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'user', width: {ideal: 1280}, height: {ideal: 720}}, audio: false});
+            } catch (firstError) {
+                stream = await navigator.mediaDevices.getUserMedia({video: true, audio: false});
+            }
+            video.srcObject = stream;
+            await video.play();
+            startButton.disabled = true;
+            startButton.textContent = 'Camera open';
+            cameraOffMessage.hidden = true;
+            captureButton.disabled = false;
+            setStatus('Camera ready. Looking for one face...', 'waiting');
+            if (typeof FaceDetection === 'undefined') {
+                faceVisible = true;
+                captureButton.disabled = false;
+                setStatus('Live preview ready. The server will verify the captured face.', 'waiting');
+                return;
+            }
+            faceDetector = new FaceDetection({locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/face_detection/${file}`});
+            faceDetector.setOptions({model: 'short', minDetectionConfidence: .45});
+            faceDetector.onResults(results => {
+                const count = results.detections ? results.detections.length : 0;
+                faceVisible = count === 1;
+                currentDetection = faceVisible ? results.detections[0] : null;
+                drawOverlay(faceVisible ? results.detections[0] : null);
+                if (count === 1) setStatus('Face detected. Green box is ready for capture.', 'ready');
+                else if (count > 1) setStatus('Only one face may be visible.', 'error');
+                else setStatus('No face detected. Move into the frame.', 'waiting');
+                captureButton.disabled = count > 1;
+            });
+            const scan = async () => { if (faceDetector && video.readyState >= 2) await faceDetector.send({image: video}); if (stream) requestAnimationFrame(scan); };
+            requestAnimationFrame(scan);
+        } catch (error) {
+            if (error.name === 'NotReadableError') {
+                setStatus('Camera is busy in another app or browser tab. Close it, then click Open camera again.', 'error');
+            } else if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
+                setStatus('Camera permission is blocked. Allow camera access for 127.0.0.1, then click Open camera again.', 'error');
+            } else {
+                setStatus('Camera could not start. You can choose a face image below.', 'error');
+            }
+        }
+    }
+
+    captureButton.addEventListener('click', () => {
+        if (!stream || video.readyState < 2) {
+            setStatus('Open the camera before capturing.', 'error');
+            return;
+        }
+        const sourceWidth = video.videoWidth || 1280;
+        const sourceHeight = video.videoHeight || 720;
+        const box = getRelativeBox(currentDetection);
+        const paddingX = box ? box.width * sourceWidth * .65 : sourceWidth * .15;
+        const paddingY = box ? box.height * sourceHeight * .8 : sourceHeight * .08;
+        const sourceX = box ? Math.max(0, box.xMin * sourceWidth - paddingX) : sourceWidth * .15;
+        const sourceY = box ? Math.max(0, box.yMin * sourceHeight - paddingY) : sourceHeight * .08;
+        const sourceRight = box ? Math.min(sourceWidth, (box.xMin + box.width) * sourceWidth + paddingX) : sourceWidth * .85;
+        const sourceBottom = box ? Math.min(sourceHeight, (box.yMin + box.height) * sourceHeight + paddingY) : sourceHeight * .92;
+        canvas.width = sourceRight - sourceX;
+        canvas.height = sourceBottom - sourceY;
+        canvas.getContext('2d').drawImage(video, sourceX, sourceY, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(blob => {
+            if (!blob) return;
+            const transfer = new DataTransfer();
+            transfer.items.add(new File([blob], 'live-face-capture.jpg', {type: 'image/jpeg'}));
+            fallback.files = transfer.files;
+            detectionConfirmed.value = '1';
+            capturedFace.src = URL.createObjectURL(blob);
+            preview.hidden = false;
+            setStatus('Live face captured. Complete the form and register; the server will verify this camera frame.', 'ready');
+            if (stream) stream.getTracks().forEach(track => track.stop());
+            stream = null;
+            faceDetector = null;
+        }, 'image/jpeg', .92);
+    });
+    fallback.addEventListener('change', () => { if (fallback.files.length) setStatus('Image selected. Register to process the face.', 'ready'); });
+    startButton.addEventListener('click', startCamera);
+    role.addEventListener('change', updateRole);
+    updateRole();
+}());
+</script>
 {% endblock %}

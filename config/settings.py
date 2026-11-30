@@ -10,6 +10,8 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
+# Global Django configuration: apps, middleware, database, templates, static/
+# media storage, optional AI/Redis/Celery/Channels, and face-match tolerance.
 import os
 from pathlib import Path
 
@@ -27,6 +29,10 @@ SECRET_KEY = 'django-insecure-7txlgw6bqtx#f8)$31ed7-mw%lbmqueuk4-8f2=fm_br7=(_i-
 DEBUG = True
 
 ALLOWED_HOSTS = ['localhost', '127.0.0.1', 'testserver']
+CSRF_TRUSTED_ORIGINS = [
+    'http://localhost:8000',
+    'http://127.0.0.1:8000',
+]
 
 
 # Application definition
@@ -71,6 +77,21 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'config.wsgi.application'
 
+# Channels is optional. If installed, enable ASGI and an in-memory channel layer for development.
+try:
+    import channels  # type: ignore
+    # append to INSTALLED_APPS only when import succeeds
+    INSTALLED_APPS.append('channels')
+    ASGI_APPLICATION = 'config.asgi.application'
+    CHANNEL_LAYERS = {
+        'default': {
+            'BACKEND': 'channels.layers.InMemoryChannelLayer'
+        }
+    }
+except Exception:
+    # channels not available; continue without ASGI/websocket support
+    ASGI_APPLICATION = None
+
 
 # Database
 # https://docs.djangoproject.com/en/6.0/ref/settings/#databases
@@ -107,7 +128,7 @@ AUTH_PASSWORD_VALIDATORS = [
 
 LANGUAGE_CODE = 'en-us'
 
-TIME_ZONE = 'UTC'
+TIME_ZONE = os.environ.get('TIME_ZONE', 'Asia/Dhaka')
 
 USE_I18N = True
 
@@ -118,13 +139,37 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.0/howto/static-files/
 
 STATIC_URL = 'static/'
+MEDIA_URL = '/media/'
+MEDIA_ROOT = BASE_DIR / 'media'
 
 STATICFILES_DIRS = [
     BASE_DIR / 'static',
 ]
 
-EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
-DEFAULT_FROM_EMAIL = 'webmaster@localhost'
+EMAIL_BACKEND = os.environ.get('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')
+DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', 'webmaster@localhost')
+
+# Optional OpenAI-compatible provider for student improvement recommendations.
+# Keep the key in the process environment; never commit it to source control.
+AI_API_KEY = os.environ.get('OPENAI_API_KEY') or os.environ.get('AI_API_KEY', '')
+AI_PROVIDER = os.environ.get('AI_PROVIDER', 'local').lower()
+AI_MODEL = os.environ.get('AI_MODEL', 'gpt-4o-mini')
+AI_API_URL = os.environ.get('AI_API_URL', 'https://api.openai.com/v1/chat/completions')
+EMAIL_HOST = os.environ.get('EMAIL_HOST', '')
+EMAIL_PORT = int(os.environ.get('EMAIL_PORT', '587'))
+EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
+EMAIL_USE_TLS = os.environ.get('EMAIL_USE_TLS', '1') == '1'
+
+SSLCOMMERZ_IS_SANDBOX = os.environ.get('SSLCOMMERZ_IS_SANDBOX', '1') == '1'
+# SSLCommerz hosted checkout. Sandbox defaults are for local classroom demos only.
+SSLCOMMERZ_STORE_ID = os.environ.get('SSLCOMMERZ_STORE_ID', 'testbox' if SSLCOMMERZ_IS_SANDBOX else '')
+SSLCOMMERZ_STORE_PASSWORD = os.environ.get('SSLCOMMERZ_STORE_PASSWORD', 'qwerty' if SSLCOMMERZ_IS_SANDBOX else '')
+SSLCOMMERZ_DEMO_OTP = os.environ.get('SSLCOMMERZ_DEMO_OTP', '1' if SSLCOMMERZ_IS_SANDBOX else '0') == '1'
+SSLCOMMERZ_SUCCESS_URL = os.environ.get('SSLCOMMERZ_SUCCESS_URL', '')
+SSLCOMMERZ_FAIL_URL = os.environ.get('SSLCOMMERZ_FAIL_URL', '')
+SSLCOMMERZ_CANCEL_URL = os.environ.get('SSLCOMMERZ_CANCEL_URL', '')
+SSLCOMMERZ_IPN_URL = os.environ.get('SSLCOMMERZ_IPN_URL', '')
 
 # Cache and Celery/Redis settings
 REDIS_URL = os.environ.get('REDIS_URL', 'redis://127.0.0.1:6379/1')
@@ -144,7 +189,7 @@ if USE_REDIS_CACHE:
     import warnings
 
     try:
-        import django_redis  # noqa: F401
+        import django_redis  # type: ignore[import-not-found]
         CACHES['default'] = {
             'BACKEND': 'django_redis.cache.RedisCache',
             'LOCATION': REDIS_URL,
@@ -154,3 +199,13 @@ if USE_REDIS_CACHE:
         }
     except ImportError:
         warnings.warn('USE_REDIS_CACHE is enabled but django_redis is not installed. Falling back to local memory cache.')
+
+# Channels (development-friendly in-memory channel layer)
+CHANNEL_LAYERS = {
+    'default': {
+        'BACKEND': 'channels.layers.InMemoryChannelLayer'
+    }
+}
+
+# Face matching tolerance: lower = stricter. Recommended 0.4 - 0.6 depending on model.
+FACE_MATCH_TOLERANCE = float(os.environ.get('FACE_MATCH_TOLERANCE', 0.6))

@@ -7,7 +7,7 @@
     <div class="d-flex justify-content-between align-items-center mb-4">
         <div>
             <h2 class="fw-bold mb-1">Course Results</h2>
-            <p class="text-muted mb-0">Enter semester-wise marks and grades for each student in a course.</p>
+            <p class="text-muted mb-0">Final course results are calculated automatically from assignments, attendance, mid-term, and final-term marks.</p>
         </div>
         <a href="{% url 'home' %}" class="btn btn-outline-secondary">Back to Dashboard</a>
     </div>
@@ -34,8 +34,7 @@
                 </select>
             </div>
             <div class="col-md-3">
-                <label class="form-label">Semester</label>
-                <input type="number" name="semester" class="form-control" min="1" max="12" value="1" required>
+                <div class="period-banner">Automatic result period<br><strong>{{ active_period.get_term_display }} - {{ active_period.academic_year }} · S{{ active_period.semester }}</strong></div>
             </div>
             <div class="col-md-2">
                 <button type="submit" name="action" value="load" class="btn btn-primary w-100">Load Students</button>
@@ -45,39 +44,8 @@
 
     {% if selected_course and students %}
     <div class="card shadow-sm p-4">
-        <h5 class="mb-3">{{ selected_course.code }} - {{ selected_course.title }}</h5>
-        <form method="post">
-            {% csrf_token %}
-            <input type="hidden" name="course_id" value="{{ selected_course.id }}">
-            <input type="hidden" name="semester" value="{{ request.POST.semester|default:'1' }}">
-            <div class="table-responsive">
-                <table class="table table-striped align-middle">
-                    <thead>
-                        <tr>
-                            <th>Student</th>
-                            <th>Marks</th>
-                            <th>Total</th>
-                            <th>Grade</th>
-                            <th>Remarks</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for student in students %}
-                        <tr>
-                            <td>{{ student.full_name }}<br><small class="text-muted">{{ student.student_id }}</small></td>
-                            <td><input type="number" name="marks_obtained" class="form-control" min="0" step="0.1"></td>
-                            <td><input type="number" name="total_marks" class="form-control" min="0" step="0.1" value="100"></td>
-                            <td><input type="text" name="grade_letter" class="form-control" maxlength="5"></td>
-                            <td><input type="text" name="remarks" class="form-control"></td>
-                            <input type="hidden" name="student_ids" value="{{ student.id }}">
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-            <input type="hidden" name="action" value="save">
-            <button type="submit" class="btn btn-success">Save Results</button>
-        </form>
+        <h5 class="mb-2">{{ selected_course.code }} - {{ selected_course.title }}</h5>
+        <p class="text-muted mb-0">No manual course-result entry is required. Enter mid-term marks in Create Exams, mark assignments in Create Assignments, and attendance is calculated from present/absent records. The final result will appear here automatically.</p>
     </div>
     {% endif %}
 </div>

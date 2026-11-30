@@ -1,13 +1,18 @@
+# HTTP boundary for the application: validates identity/permissions, coordinates
+# model and service logic, then returns templates, redirects, JSON, or media.
 from functools import wraps
 import json
 import csv
 import io
+import os
 import threading
 import uuid
 
 from django.contrib import messages
 from django.contrib.auth import authenticate, get_user_model, login, logout
+from django.contrib.auth.forms import PasswordResetForm
 from django.contrib.auth.decorators import login_required
+from django.views.decorators.csrf import csrf_exempt
 from django.contrib.auth.models import Group, Permission
 from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
@@ -16,37 +21,84 @@ from django.core.validators import validate_email
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse as dj_reverse
-from django.utils.dateparse import parse_date
+from django.utils.dateparse import parse_date, parse_datetime
+from django.utils import timezone
 from django.db import models
+from django.db.utils import OperationalError
+from django.core.management import call_command
 from django.shortcuts import render
 from .models import AssignmentGrade, Student
 from django.contrib import messages
 from django.shortcuts import get_object_or_404
 from django.shortcuts import render
 from .models import Student
+from django.core.files.base import ContentFile
+import base64
+import datetime as _dt
+from .face_utils import (
+    decode_base64_image,
+    get_face_encoding_from_bytes,
+    compare_encodings,
+    FR_AVAILABLE,
+    DEEPFACE_AVAILABLE,
+    face_recognition,
+    DeepFace,
+    _np_image_from_pil,
+)
+import uuid
 
+# Channels optional imports (guarded to avoid import errors when not installed)
+try:
+    from asgiref.sync import async_to_sync
+    import importlib
+    get_channel_layer = importlib.import_module('channels.layers').get_channel_layer
+    CHANNELS_AVAILABLE = True
+except Exception:
+    async_to_sync = None
+    get_channel_layer = None
+    CHANNELS_AVAILABLE = False
+
+
+from django.conf import settings
 
 from .models import (
     Assignment,
+    AcademicEnrollment,
     AssignmentGrade,
     AssignmentMark,
+    AcademicPeriod,
+    Exam,
     AttendanceRecord,
     Course,
     CourseResult,
     ExamResult,
+    AttendanceSession,
+    OnlineClass,
+    PaperDrawing,
     Student,
     Submission,
     Teacher,
-    CourseAudit
+    TeacherNotification,
+    CourseAudit,
+    Payment
 )
-from .student import get_student_dashboard_context
 from .teacher import get_teacher_dashboard_context
+from .chatbot import answer_project_question
+from .student import get_active_academic_period, get_period_courses, get_published_course_grades, get_student_dashboard_context
+from .grading import calculate_course_result, clear_student_ai_cache, refresh_student_course_results
 from . import tasks
-
-# In-memory job store for import progress (per-process)
+try:
+    from PIL import Image as PilImage
+except Exception:
+    PilImage = None
+import traceback
+from decimal import Decimal, InvalidOperation
+from urllib.parse import urlencode
+from urllib.request import Request as UrlRequest, urlopen
+ 
+ # In-memory job store for import progress (per-process)
 IMPORT_JOBS = {}
 IMPORT_JOBS_LOCK = threading.Lock()
-
 
 COMMON_EMAIL_TYPO_DOMAINS = {
     "gmil.com",
@@ -62,6 +114,29 @@ COMMON_EMAIL_TYPO_DOMAINS = {
     "protonmai.com",
     "iclod.com",
 }
+
+
+def _parse_local_datetime(value):
+    parsed = parse_datetime((value or '').strip())
+    if parsed and timezone.is_naive(parsed):
+        return timezone.make_aware(parsed, timezone.get_current_timezone())
+    return parsed
+
+
+def _initialize_attendance_session_records(session):
+    """Create absent placeholders immediately for the session's enrolled roster."""
+    attendance_date = timezone.localtime(session.start_time).date()
+    for student in session.course.students.all():
+        AttendanceRecord.objects.get_or_create(
+            student=student,
+            course=session.course,
+            date=attendance_date,
+            defaults={
+                'present': False,
+                'attendance_method': 'live_session',
+                'remarks': 'Waiting for face verification.',
+            },
+        )
 
 
 def is_valid_email_address(email):
@@ -102,17 +177,16 @@ def home(request):
         total_students = students.count()
         attendance_summary = []
         for student in students:
-            records = student.attendance_records.all()
-            if records.exists():
-                present_count = records.filter(present=True).count()
-                total_count = records.count()
-                attendance_percentage = round((present_count / total_count) * 100, 1) if total_count else 0
-                latest_record = records.order_by('-date').first()
-                if latest_record:
+            # Admin reports must show a separate percentage for every enrolled course.
+            for course in student.courses.all().order_by('code'):
+                records = student.attendance_records.filter(course=course)
+                if records.exists():
+                    present_count = records.filter(present=True).count()
+                    total_count = records.count()
                     attendance_summary.append({
                         'student_name': student.full_name,
-                        'course_name': latest_record.course.title,
-                        'attendance_percentage': attendance_percentage,
+                        'course_name': course.title,
+                        'attendance_percentage': round((present_count / total_count) * 100, 1),
                     })
 
         result_summary = []
@@ -150,11 +224,49 @@ def home(request):
     student_profile_id = request.session.get("verified_student_id")
     if not student_profile_id:
         return redirect("student_verify")
-    student_profile = get_object_or_404 (Student, id=student_profile_id)
+    try:
+        student_profile = get_object_or_404(Student, id=student_profile_id)
+    except OperationalError:
+        # Attempt to apply missing migrations for accounts and retry (development convenience)
+        try:
+            call_command('migrate', 'accounts', verbosity=1)
+        except Exception:
+            pass
+        student_profile = get_object_or_404(Student, id=student_profile_id)
 
     context = get_student_dashboard_context(student_profile)
     context["student"] = student_profile
     return render(request,"student_home.html",context)
+
+
+@login_required
+def send_teacher_notification(request):
+    if request.method != 'POST':
+        return redirect('home')
+    teacher = Teacher.objects.filter(email=request.user.email).first()
+    if not teacher:
+        return redirect('unauthorized')
+    course = get_object_or_404(Course, id=request.POST.get('course_id'), teacher=teacher)
+    student = get_object_or_404(course.students.all(), id=request.POST.get('student_id'))
+    assignment_id = request.POST.get('assignment_id')
+    exam_id = request.POST.get('exam_id')
+    assignment = get_object_or_404(Assignment, id=assignment_id, course=course) if assignment_id else None
+    exam = get_object_or_404(Exam, id=exam_id, course=course) if exam_id else None
+    if not assignment and not exam:
+        messages.error(request, 'Select an assignment or exam before sending an alert.')
+        return redirect('home')
+    item_label = assignment.title if assignment else f'{exam.get_exam_type_display()} - {exam.title}'
+    message = request.POST.get('message', '').strip() or f'Reminder: please submit your {"assignment" if assignment else "answer sheet"} for {item_label}.'
+    TeacherNotification.objects.update_or_create(
+        teacher=teacher,
+        student=student,
+        course=course,
+        assignment=assignment,
+        exam=exam,
+        defaults={'message': message, 'is_read': False},
+    )
+    messages.success(request, f'Alert sent to {student.full_name}.')
+    return redirect('home')
 
 
 def login_view(request):
@@ -162,9 +274,20 @@ def login_view(request):
         return redirect("home")
 
     if request.method == "POST":
-        username = request.POST.get("username", "")
+        username = request.POST.get("username", "").strip()
         password = request.POST.get("password", "")
         user = authenticate(request, username=username, password=password)
+        if user is None:
+            User = get_user_model()
+            student = Student.objects.filter(
+                models.Q(email__iexact=username)
+                | models.Q(student_id__iexact=username)
+                | models.Q(full_name__iexact=username)
+            ).first()
+            if student:
+                linked_user = User.objects.filter(email__iexact=student.email).first()
+                if linked_user:
+                    user = authenticate(request, username=linked_user.username, password=password)
         if user is not None:
             login(request, user)
             messages.success(request, "You are now logged in.")
@@ -193,6 +316,7 @@ def student_profile_setup(request):
     context = {
         'username': request.user.username,
         'email': request.user.email,
+        'active_period': get_active_academic_period(),
         'error_message': None,
     }
 
@@ -202,14 +326,42 @@ def student_profile_setup(request):
         phone = request.POST.get('phone', '').strip()
         date_of_birth = request.POST.get('date_of_birth', '').strip()
         department = request.POST.get('department', '').strip()
-        semester = request.POST.get('semester', '').strip()
+        active_period = get_active_academic_period()
+        semester = str(active_period.semester)
+        term = request.POST.get('term', 'fall').strip().lower()
         admission_date = request.POST.get('admission_date', '').strip()
+        uploaded_image = request.FILES.get('face_image')
 
-        if not student_id or not full_name or not phone or not date_of_birth or not department or not semester or not admission_date:
+        if term not in dict(Student.TERM_CHOICES):
+            term = 'fall'
+        if not student_id or not full_name or not phone or not date_of_birth or not department or not admission_date:
             context['error_message'] = 'Please complete all required student profile fields.'
             return render(request, 'student_profile_setup.html', context)
 
-        Student.objects.create(
+        # Require a single uploaded reference image file for enrollment
+        if not uploaded_image:
+            context['error_message'] = 'Please upload a reference face image file when setting up your profile.'
+            return render(request, 'student_profile_setup.html', context)
+
+        try:
+            front_bytes = uploaded_image.read()
+            front_encoding, _ = get_face_encoding_from_bytes(
+                front_bytes,
+                allow_confirmed_crop=request.POST.get('face_detection_confirmed') == '1',
+            )
+            left_encoding = None
+            right_encoding = None
+            left_bytes = None
+            right_bytes = None
+        except Exception as ex:
+            context['error_message'] = 'Unable to process the uploaded image: ' + str(ex)
+            return render(request, 'student_profile_setup.html', context)
+
+        if not front_encoding:
+            context['error_message'] = 'No face was detected in that image. Use the live camera, face the camera directly, improve lighting, and keep only one face visible.'
+            return render(request, 'student_profile_setup.html', context)
+
+        student = Student.objects.create(
             student_id=student_id,
             full_name=full_name,
             email=request.user.email,
@@ -217,12 +369,315 @@ def student_profile_setup(request):
             date_of_birth=date_of_birth,
             department=department,
             semester=semester,
+            term=active_period.term,
             admission_date=admission_date,
         )
-        messages.success(request, 'Student profile created successfully.')
+
+        try:
+            # Save front/reference image and encoding. Left/right optional.
+            student.face_image.save(
+                f"{student.student_id}_face_front.jpg",
+                ContentFile(front_bytes),
+                save=False,
+            )
+            student.face_encoding = front_encoding
+            if left_bytes and left_encoding:
+                student.face_image_left.save(
+                    f"{student.student_id}_face_left.jpg",
+                    ContentFile(left_bytes),
+                    save=False,
+                )
+                student.face_encoding_left = left_encoding
+            if right_bytes and right_encoding:
+                student.face_image_right.save(
+                    f"{student.student_id}_face_right.jpg",
+                    ContentFile(right_bytes),
+                    save=False,
+                )
+                student.face_encoding_right = right_encoding
+            student.save()
+        except Exception as ex:
+            student.delete()
+            context['error_message'] = 'Failed to enroll face: ' + str(ex)
+            return render(request, 'student_profile_setup.html', context)
+
+        messages.success(request, 'Student profile created successfully and face is enrolled.')
         return redirect('home')
 
     return render(request, 'student_profile_setup.html', context)
+
+
+@login_required
+def student_face_enroll(request):
+    """Enroll or update student's face encoding. Expects POST with an uploaded image file (`image`)."""
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'POST required'}, status=400)
+
+    verified_student_id = request.session.get('verified_student_id')
+    student = Student.objects.filter(id=verified_student_id).first() if verified_student_id else None
+    if not student:
+        student = Student.objects.filter(email=request.user.email).first()
+    if not student:
+        return JsonResponse({'status': 'error', 'message': 'Student profile not found'}, status=404)
+
+    image_file = request.FILES.get('image')
+    if not image_file:
+        return JsonResponse({'status': 'error', 'message': 'Please upload an image file (use device upload).' }, status=400)
+
+    try:
+        img_bytes = image_file.read()
+    except Exception:
+        return JsonResponse({'status': 'error', 'message': 'Invalid image file'}, status=400)
+
+    try:
+        encoding, backend = get_face_encoding_from_bytes(
+            img_bytes,
+            allow_confirmed_crop=request.POST.get('face_detection_confirmed') == '1',
+        )
+    except RuntimeError as ex:
+        return JsonResponse({'status': 'error', 'message': str(ex)}, status=500)
+
+    if not encoding:
+        return JsonResponse({'status': 'error', 'message': 'No face detected in the image'}, status=400)
+
+    # save image file
+    try:
+        filename = f"{student.student_id}_face.jpg"
+        student.face_image.save(filename, ContentFile(img_bytes), save=False)
+        student.face_encoding = encoding
+        student.save()
+    except Exception as ex:
+        return JsonResponse({'status': 'error', 'message': 'Failed to save face data: ' + str(ex)}, status=500)
+
+    return JsonResponse({'status': 'success', 'message': 'Face enrolled', 'backend': backend})
+
+
+@admin_required
+def admin_face_enroll(request, student_id):
+    student = get_object_or_404(Student, id=student_id)
+    if request.method == 'POST':
+        image_file = request.FILES.get('image')
+        if not image_file:
+            return JsonResponse({'status': 'error', 'message': 'Please capture or upload an image.'}, status=400)
+        image_bytes = image_file.read()
+        try:
+            encoding, backend = get_face_encoding_from_bytes(
+                image_bytes,
+                allow_confirmed_crop=request.POST.get('face_detection_confirmed') == '1',
+            )
+        except RuntimeError as ex:
+            return JsonResponse({'status': 'error', 'message': str(ex)}, status=400)
+        if not encoding:
+            return JsonResponse({'status': 'error', 'message': 'No face was detected. Use one clear, front-facing face.'}, status=400)
+        student.face_image.save(
+            f'{student.student_id}_face_admin.jpg',
+            ContentFile(image_bytes),
+            save=False,
+        )
+        student.face_encoding = encoding
+        student.save(update_fields=['face_image', 'face_encoding'])
+        return JsonResponse({'status': 'success', 'message': f'Face enrolled for {student.full_name}.', 'backend': backend})
+    return render(request, 'admin_face_enroll.html', {
+        'student': student,
+        'students_without_face': Student.objects.filter(face_encoding__isnull=True).order_by('full_name'),
+    })
+
+
+@login_required
+def verify_attendance(request):
+    """Verify student's face for an active AttendanceSession. POST params: session_id, image (base64 or file)"""
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'POST required'}, status=400)
+
+    session_id = request.POST.get('session_id')
+    image_file = request.FILES.get('image')
+
+    if not session_id or not image_file:
+        return JsonResponse({'status': 'error', 'message': 'session_id and image file required'}, status=400)
+
+    # require client-side liveness confirmation
+    liveness = request.POST.get('liveness') or request.POST.get('liveness_passed')
+    if not liveness or str(liveness) != '1':
+        return JsonResponse({'status': 'error', 'message': 'Liveness check not passed'}, status=400)
+
+    session = None
+    from .models import AttendanceSession, AttendanceRecord
+    try:
+        session = AttendanceSession.objects.filter(session_id=session_id, is_active=True).first()
+    except Exception:
+        session = None
+
+    if not session or not session.attendance_is_open:
+        return JsonResponse({'status': 'error', 'message': 'Attendance session not found or inactive'}, status=404)
+
+    verified_student_id = request.session.get('verified_student_id')
+    student = Student.objects.filter(id=verified_student_id).first() if verified_student_id else None
+    if not student:
+        student = Student.objects.filter(email=request.user.email).first()
+    if not student:
+        return JsonResponse({'status': 'error', 'message': 'Student profile not found'}, status=404)
+
+    # check enrollment
+    if not student.courses.filter(id=session.course.id).exists():
+        return JsonResponse({'status': 'error', 'message': 'You are not enrolled in this course'}, status=403)
+
+    try:
+        img_bytes = image_file.read()
+    except Exception:
+        return JsonResponse({'status': 'error', 'message': 'Invalid image file'}, status=400)
+
+    try:
+        candidate_encoding, backend = get_face_encoding_from_bytes(
+            img_bytes,
+            allow_confirmed_crop=request.POST.get('face_detection_confirmed') == '1',
+        )
+    except RuntimeError as ex:
+        return JsonResponse({'status': 'error', 'message': str(ex)}, status=500)
+
+    if not candidate_encoding:
+        return JsonResponse({'status': 'error', 'message': 'No face detected in the image'}, status=400)
+
+    known_templates = []
+    if student.face_encoding:
+        known_templates.append(('front', student.face_encoding))
+    if student.face_encoding_left:
+        known_templates.append(('left', student.face_encoding_left))
+    if student.face_encoding_right:
+        known_templates.append(('right', student.face_encoding_right))
+
+    if not known_templates:
+        return JsonResponse({'status': 'error', 'message': 'No enrolled face for this student'}, status=400)
+
+    if backend.startswith('opencv_'):
+        # Haar/grayscale vectors detect face shape but do not identify a person reliably.
+        # Never use that fallback to grant attendance; it must fail closed as Absent.
+        AttendanceRecord.objects.update_or_create(
+            student=student,
+            course=session.course,
+            date=timezone.localtime(session.start_time).date(),
+            defaults={
+                'present': False,
+                'attendance_method': 'face_recognition',
+                'remarks': 'A reliable identity face-matching backend is unavailable.',
+            },
+        )
+        return JsonResponse({
+            'status': 'error',
+            'matched': False,
+            'attendance_recorded': True,
+            'message': 'Face could not be verified safely. Attendance marked absent.',
+            'backend': backend,
+        }, status=403)
+
+    best_distance = None
+    matched = False
+    matched_pose = None
+    distances = {}
+
+    # configurable tolerance
+    tolerance = getattr(settings, 'FACE_MATCH_TOLERANCE', 0.6)
+    for pose_name, known_encoding in known_templates:
+        distance, is_match = compare_encodings(known_encoding, candidate_encoding, tolerance=tolerance)
+        distances[pose_name] = distance
+        if best_distance is None or distance < best_distance:
+            best_distance = distance
+            matched_pose = pose_name
+        if is_match:
+            matched = True
+            break
+
+    # Log the attempt (best effort). Save candidate image for admin review.
+    try:
+        from .models import FaceMatchLog
+        log = FaceMatchLog.objects.create(
+            student=student,
+            session=session,
+            distance=best_distance,
+            matched=matched,
+            backend=backend,
+            details=json.dumps({'distances': distances, 'matched_pose': matched_pose})
+        )
+        try:
+            if img_bytes:
+                fname = f"{student.student_id}_attempt_{uuid.uuid4().hex}.jpg"
+                log.candidate_image.save(fname, ContentFile(img_bytes), save=True)
+        except Exception:
+            # ignore image save failures
+            pass
+    except Exception:
+        pass
+
+    if not matched:
+        # A failed face match is an explicit absence, so later reports do not count it as missing data.
+        AttendanceRecord.objects.update_or_create(
+            student=student,
+            course=session.course,
+            date=timezone.localtime(session.start_time).date(),
+            defaults={
+                'present': False,
+                'attendance_method': 'face_recognition',
+                'remarks': 'Face did not match the registered face.',
+            },
+        )
+        return JsonResponse({
+            'status': 'error',
+            'matched': False,
+            'attendance_recorded': True,
+            'message': 'Face not matched. Attendance marked absent.',
+            'distances': distances,
+            'backend': backend
+        }, status=403)
+
+    # mark attendance for today
+    today = _dt.date.today()
+    record, created = AttendanceRecord.objects.get_or_create(
+        student=student,
+        course=session.course,
+        date=today,
+        defaults={'present': True, 'attendance_method': 'face_recognition'}
+    )
+    if not created:
+        record.present = True
+        record.attendance_method = 'face_recognition'
+        record.save()
+    for exam_result in ExamResult.objects.filter(student=student, course=session.course):
+        exam_result.refresh_grade()
+        active_period = get_active_academic_period(student)
+        calculate_course_result(
+            student, session.course, active_period.academic_year,
+            active_period.semester, active_period.term,
+        )
+
+    # notify teacher via channels (if available)
+    if CHANNELS_AVAILABLE:
+        try:
+            channel_layer = get_channel_layer()
+            payload = {
+                'student_id': student.student_id,
+                'name': student.full_name,
+                'status': 'present',
+                'course': session.course.code,
+                'date': str(today),
+            }
+            async_to_sync(channel_layer.group_send)(
+                f'attendance_{session.session_id}',
+                {
+                    'type': 'attendance_update',
+                    'payload': payload,
+                }
+            )
+        except Exception:
+            # don't block on notification failures
+            pass
+
+    return JsonResponse({
+        'status': 'success',
+        'matched': True,
+        'attendance_recorded': True,
+        'message': 'Face matched. Attendance confirmed.',
+        'distance': best_distance,
+        'matched_pose': matched_pose,
+    })
 
 
 @admin_required
@@ -374,6 +829,30 @@ def register(request):
             return render(request, "register.html", context)
 
         if role == "student":
+            # Require a single uploaded image file for student registration (students upload an existing photo)
+            uploaded_image = request.FILES.get('face_image')
+            if not uploaded_image:
+                context["error_message"] = "Please upload a reference face image file when registering as a student."
+                return render(request, "register.html", context)
+
+            try:
+                front_bytes = uploaded_image.read()
+                front_encoding, _ = get_face_encoding_from_bytes(
+                    front_bytes,
+                    allow_confirmed_crop=request.POST.get('face_detection_confirmed') == '1',
+                )
+                left_bytes = None
+                right_bytes = None
+                left_encoding = None
+                right_encoding = None
+            except Exception as ex:
+                context["error_message"] = "Unable to process the uploaded image: " + str(ex)
+                return render(request, "register.html", context)
+
+            if not front_encoding:
+                context["error_message"] = "Uploaded image did not detect a face. Please upload a clear frontal photo."
+                return render(request, "register.html", context)
+
             student_record = Student.objects.filter(
                 student_id=username,
                 email__iexact=email,
@@ -391,10 +870,40 @@ def register(request):
         user.is_staff = is_staff
         user.save()
 
+        if role == "student":
+            try:
+                student_record.face_image.save(f"{student_record.student_id}_face_front.jpg", ContentFile(front_bytes), save=False)
+                student_record.face_encoding = front_encoding
+                if left_bytes and left_encoding:
+                    student_record.face_image_left.save(f"{student_record.student_id}_face_left.jpg", ContentFile(left_bytes), save=False)
+                    student_record.face_encoding_left = left_encoding
+                if right_bytes and right_encoding:
+                    student_record.face_image_right.save(f"{student_record.student_id}_face_right.jpg", ContentFile(right_bytes), save=False)
+                    student_record.face_encoding_right = right_encoding
+                student_record.save()
+            except Exception as ex:
+                user.delete()
+                context["error_message"] = "Failed to enroll face during registration: " + str(ex)
+                return render(request, "register.html", context)
+
         messages.success(request, "Registration successful. You can now log in.")
         return redirect("login")
 
     return render(request, "register.html")
+
+
+class ProfileEmailPasswordResetForm(PasswordResetForm):
+    """Allow reset requests to resolve the email stored on the user profile."""
+
+    def get_users(self, email):
+        User = get_user_model()
+        profile_emails = set(Student.objects.filter(email__iexact=email).values_list('email', flat=True))
+        profile_emails.update(Teacher.objects.filter(email__iexact=email).values_list('email', flat=True))
+        users = User.objects.filter(email__iexact=email, is_active=True)
+        if profile_emails:
+            users = users | User.objects.filter(email__in=profile_emails, is_active=True)
+            users = users | User.objects.filter(username__in=Student.objects.filter(email__in=profile_emails).values_list('student_id', flat=True), is_active=True)
+        return users.distinct()
 
 
 def unauthorized(request):
@@ -449,8 +958,37 @@ def teacher_attendance(request):
                     date=parse_date(date_value) or date_value,
                     defaults={'present': present, 'remarks': remark},
                 )
+                active_period = get_active_academic_period(student)
+                calculate_course_result(
+                    student, selected_course, active_period.academic_year,
+                    active_period.semester, active_period.term, teacher_profile,
+                )
             messages.success(request, 'Attendance saved successfully.')
             return redirect('teacher_attendance')
+        if action == 'start_session':
+            if not course_id:
+                messages.error(request, 'Please select a course to start attendance.')
+                return redirect('teacher_attendance')
+            selected_course = get_object_or_404(courses, id=course_id)
+            scheduled_start = _parse_local_datetime(request.POST.get('scheduled_start'))
+            scheduled_end = _parse_local_datetime(request.POST.get('scheduled_end'))
+            if scheduled_start and scheduled_end and scheduled_end <= scheduled_start:
+                messages.error(request, 'Attendance end time must be after its start time.')
+                return redirect('teacher_attendance')
+            session_id = str(uuid.uuid4())
+            attendance_session = AttendanceSession.objects.create(
+                session_id=session_id,
+                course=selected_course,
+                teacher=teacher_profile,
+                scheduled_start=scheduled_start,
+                scheduled_end=scheduled_end,
+                is_active=True,
+            )
+            _initialize_attendance_session_records(attendance_session)
+            messages.success(request, f'Attendance session started: {session_id}')
+            return redirect('teacher_attendance')
+
+    active_sessions = AttendanceSession.objects.filter(course__in=courses, is_active=True)
 
     context = {
         'teacher': teacher_profile,
@@ -459,8 +997,368 @@ def teacher_attendance(request):
         'students': students,
         'selected_section': selected_section,
         'sections': sections,
+        'active_sessions': active_sessions,
+        'active_course_ids': set(active_sessions.values_list('course_id', flat=True)),
     }
     return render(request, 'teacher_attendance.html', context)
+
+
+@login_required
+def teacher_attendance_live(request, session_id):
+    teacher_profile = Teacher.objects.filter(email=request.user.email).first()
+    if not teacher_profile:
+        return redirect('teacher_profile_setup')
+    session = None
+    from .models import AttendanceSession
+    session = AttendanceSession.objects.filter(session_id=session_id, teacher=teacher_profile).first()
+    if not session:
+        return redirect('teacher_attendance')
+    # Backfill sessions created before immediate attendance initialization was added.
+    _initialize_attendance_session_records(session)
+    attendance_date = timezone.localtime(session.start_time).date()
+    # Build the full roster first so students who have not submitted are visible as Absent live.
+    records = {
+        record.student_id: record
+        for record in AttendanceRecord.objects.filter(course=session.course, date=attendance_date)
+    }
+    attendance_rows = [
+        {
+            'student': student,
+            'status': 'Present' if records.get(student.id) and records[student.id].present else 'Absent',
+        }
+        for student in session.course.students.all().order_by('full_name')
+    ]
+    context = {
+        'teacher': teacher_profile,
+        'session': session,
+        'attendance_date': attendance_date,
+        'attendance_rows': attendance_rows,
+    }
+    return render(request, 'teacher_attendance_live.html', context)
+
+
+@login_required
+def online_classes(request):
+    if request.user.is_staff:
+        teacher = Teacher.objects.filter(email=request.user.email).first()
+        if not teacher:
+            return redirect('teacher_profile_setup')
+        courses = Course.objects.filter(teacher=teacher).order_by('code')
+        classes = OnlineClass.objects.filter(teacher=teacher).select_related('course')
+        if request.method == 'POST':
+            title = request.POST.get('title', '').strip()
+            course = courses.filter(id=request.POST.get('course_id')).first()
+            start = _parse_local_datetime(request.POST.get('scheduled_start'))
+            end = _parse_local_datetime(request.POST.get('scheduled_end'))
+            if not title or not course or not start or not end or end <= start:
+                messages.error(request, 'Enter a title, assigned course, and a valid time range.')
+            else:
+                OnlineClass.objects.create(
+                    title=title,
+                    course=course,
+                    teacher=teacher,
+                    scheduled_start=start,
+                    scheduled_end=end,
+                )
+                messages.success(request, 'Online class scheduled for enrolled students.')
+                return redirect('online_classes')
+        return render(request, 'online_classes.html', {'teacher': teacher, 'courses': courses, 'classes': classes})
+
+    student = Student.objects.filter(email=request.user.email).first()
+    verified_id = request.session.get('verified_student_id')
+    if verified_id:
+        student = Student.objects.filter(id=verified_id).first() or student
+    if not student:
+        return redirect('student_verify')
+    classes = OnlineClass.objects.filter(course__in=student.courses.all()).select_related('course', 'teacher')
+    return render(request, 'online_classes.html', {'student': student, 'classes': classes})
+
+
+@login_required
+def online_class_room(request, class_id):
+    online_class = get_object_or_404(OnlineClass.objects.select_related('course', 'teacher'), id=class_id)
+    now = timezone.now()
+    within_schedule = online_class.scheduled_start <= now <= online_class.scheduled_end
+    if request.user.is_staff:
+        teacher = Teacher.objects.filter(email=request.user.email).first()
+        if not teacher or online_class.teacher_id != teacher.id:
+            return redirect('unauthorized')
+        role = 'teacher'
+        if request.method == 'POST':
+            action = request.POST.get('action')
+            if action == 'start' and not within_schedule:
+                messages.error(request, 'This class can only be started during its scheduled time.')
+                return redirect('online_class_room', class_id=online_class.id)
+            online_class.is_live = action == 'start'
+            online_class.save(update_fields=['is_live'])
+            return redirect('online_class_room', class_id=online_class.id)
+    else:
+        student = Student.objects.filter(email=request.user.email).first()
+        verified_id = request.session.get('verified_student_id')
+        if verified_id:
+            student = Student.objects.filter(id=verified_id).first() or student
+        if not student or not student.courses.filter(id=online_class.course_id).exists():
+            return redirect('unauthorized')
+        role = 'student'
+    class_access = within_schedule and online_class.is_live
+    return render(request, 'online_class_room.html', {
+        'online_class': online_class,
+        'role': role,
+        'within_schedule': within_schedule,
+        'class_access': class_access,
+    })
+
+
+@login_required
+def online_class_recording(request, class_id):
+    online_class = get_object_or_404(OnlineClass, id=class_id)
+    teacher = Teacher.objects.filter(email=request.user.email).first() if request.user.is_staff else None
+    student = None if teacher else Student.objects.filter(email=request.user.email).first()
+    if not teacher:
+        verified_id = request.session.get('verified_student_id')
+        if verified_id:
+            student = Student.objects.filter(id=verified_id).first() or student
+    is_class_teacher = bool(teacher and online_class.teacher_id == teacher.id)
+    is_enrolled_student = bool(student and student.courses.filter(id=online_class.course_id).exists())
+
+    if not is_class_teacher and not is_enrolled_student:
+        return JsonResponse({'error': 'Not authorized'}, status=403)
+    if request.method == 'POST':
+        if not is_class_teacher:
+            return JsonResponse({'error': 'Only the assigned teacher can upload a recording.'}, status=403)
+        recording = request.FILES.get('recording')
+        if not recording:
+            return JsonResponse({'error': 'Recording file is required.'}, status=400)
+        online_class.recording = recording
+        online_class.save(update_fields=['recording'])
+        return JsonResponse({'status': 'success', 'url': online_class.recording.url})
+    if not online_class.recording:
+        return JsonResponse({'error': 'No recording is available.'}, status=404)
+    return redirect(online_class.recording.url)
+
+
+@login_required
+def end_attendance_session(request, session_id):
+    teacher_profile = Teacher.objects.filter(email=request.user.email).first()
+    if not teacher_profile:
+        return JsonResponse({'status': 'error', 'message': 'Not authorized'}, status=403)
+    from .models import AttendanceSession
+    session = AttendanceSession.objects.filter(session_id=session_id, teacher=teacher_profile, is_active=True).first()
+    if not session:
+        return JsonResponse({'status': 'error', 'message': 'Session not found or already closed'}, status=404)
+    attendance_date = timezone.localtime(session.start_time).date()
+    # Closing a session finalizes every roster member who has no Present/Absent row yet.
+    existing_student_ids = set(
+        AttendanceRecord.objects.filter(course=session.course, date=attendance_date)
+        .values_list('student_id', flat=True)
+    )
+    absent_students = []
+    for student in session.course.students.all():
+        if student.id not in existing_student_ids:
+            AttendanceRecord.objects.create(
+                student=student,
+                course=session.course,
+                date=attendance_date,
+                present=False,
+                attendance_method='live_session',
+                remarks='Face verification was not completed.',
+            )
+            absent_students.append(student)
+    session.is_active = False
+    session.end_time = timezone.now()
+    session.save()
+
+    # notify group that session closed
+    if CHANNELS_AVAILABLE:
+        try:
+            channel_layer = get_channel_layer()
+            for student in absent_students:
+                async_to_sync(channel_layer.group_send)(
+                    f'attendance_{session.session_id}',
+                    {
+                        'type': 'attendance_update',
+                        'payload': {
+                            'student_id': student.student_id,
+                            'name': student.full_name,
+                            'status': 'absent',
+                            'course': session.course.code,
+                            'date': str(attendance_date),
+                        },
+                    },
+                )
+            payload = {'session_id': session.session_id, 'status': 'closed'}
+            async_to_sync(channel_layer.group_send)(
+                f'attendance_{session.session_id}',
+                {
+                    'type': 'attendance_update',
+                    'payload': payload,
+                }
+            )
+        except Exception:
+            pass
+
+    return JsonResponse({'status': 'success', 'message': 'Session closed'})
+
+
+@login_required
+def attendance_session_status(request, session_id):
+    """Return the current roster status for live attendance polling."""
+    session = AttendanceSession.objects.select_related('course', 'teacher').filter(
+        session_id=session_id,
+    ).first()
+    if not session:
+        return JsonResponse({'status': 'error', 'message': 'Session not found'}, status=404)
+
+    teacher = Teacher.objects.filter(email=request.user.email).first()
+    student = Student.objects.filter(email=request.user.email).first()
+    verified_id = request.session.get('verified_student_id')
+    if verified_id:
+        student = Student.objects.filter(id=verified_id).first() or student
+    is_teacher = bool(teacher and session.teacher_id == teacher.id)
+    is_student = bool(student and session.course.students.filter(id=student.id).exists())
+    if not is_teacher and not is_student:
+        return JsonResponse({'status': 'error', 'message': 'Not authorized'}, status=403)
+
+    # Also backfill an already-open session if it was created before this update.
+    _initialize_attendance_session_records(session)
+    attendance_date = timezone.localtime(session.start_time).date()
+    records = {
+        record.student_id: record
+        for record in AttendanceRecord.objects.filter(course=session.course, date=attendance_date)
+    }
+    students = session.course.students.all().order_by('full_name') if is_teacher else [student]
+    return JsonResponse({
+        'status': 'success',
+        'session_id': session.session_id,
+        'is_active': session.is_active,
+        'course_id': session.course_id,
+        'course': f'{session.course.code} - {session.course.title}',
+        'date': str(attendance_date),
+        'rows': [
+            {
+                'student_id': roster_student.student_id,
+                'name': roster_student.full_name,
+                'status': 'Present' if records.get(roster_student.id) and records[roster_student.id].present else 'Absent',
+                'recorded': roster_student.id in records,
+            }
+            for roster_student in students
+        ],
+    })
+
+
+@admin_required
+def face_match_logs(request):
+    """Admin view: list recent FaceMatchLog entries with actions."""
+    from .models import FaceMatchLog
+    logs = FaceMatchLog.objects.select_related('student', 'session').all()[:200]
+    context = {'logs': logs}
+    return render(request, 'face_match_logs.html', context)
+
+
+@admin_required
+def resolve_face_match_log(request, log_id):
+    """Admin action to resolve a FaceMatchLog: mark present/absent or toggle matched flag."""
+    from .models import FaceMatchLog, AttendanceRecord
+    log = get_object_or_404(FaceMatchLog, id=log_id)
+    action = request.POST.get('action')
+    mark_present = request.POST.get('mark_present')
+
+    if action == 'toggle_matched':
+        log.matched = not log.matched
+        log.save()
+        return redirect('face_match_logs')
+
+    # mark attendance explicitly
+    if mark_present is not None:
+        present = str(mark_present) in ('1', 'true', 'True', 'on')
+        student = log.student
+        session = log.session
+        if student and session:
+            today = _dt.date.today()
+            AttendanceRecord.objects.update_or_create(
+                student=student,
+                course=session.course,
+                date=today,
+                defaults={'present': present, 'attendance_method': 'manual_review'}
+            )
+            log.matched = present
+            log.details = (log.details or '') + f"\nadmin_mark_present={present}"
+            log.save()
+    return redirect('face_match_logs')
+
+
+@login_required
+def face_diagnostic(request):
+    """Simple diagnostic endpoint: upload an image and get EXIF, size, and face detection info.
+
+    GET: shows a small upload form.
+    POST: accepts file 'image' and returns JSON with diagnostics.
+    """
+    result = {'success': False}
+    if request.method == 'POST':
+        image_file = request.FILES.get('image')
+        if not image_file:
+            result['error'] = 'No image file uploaded (use form field `image`).'
+            return JsonResponse(result, status=400)
+        try:
+            data = image_file.read()
+            pil = PilImage.open(io.BytesIO(data))
+            # apply EXIF transpose for consistent orientation
+            try:
+                from PIL import ImageOps
+                pil = ImageOps.exif_transpose(pil)
+            except Exception:
+                pass
+            width, height = pil.size
+            exif = {}
+            try:
+                exif_raw = pil._getexif() or {}
+                for k, v in exif_raw.items():
+                    exif[str(k)] = str(v)
+            except Exception:
+                exif = {}
+
+            result.update({'success': True, 'width': width, 'height': height, 'exif_keys': list(exif.keys())})
+
+            # try to get face encodings and locations if face_recognition available
+            try:
+                if FR_AVAILABLE:
+                    img_np = face_recognition.load_image_file(io.BytesIO(data))
+                    locations = face_recognition.face_locations(img_np)
+                    encs = face_recognition.face_encodings(img_np, locations)
+                    result['backend'] = 'face_recognition'
+                    result['face_count'] = len(locations)
+                    result['locations'] = [list(map(int, loc)) for loc in locations]
+                    # include a small fingerprint of the first encoding for debugging
+                    if encs:
+                        result['first_encoding_sample'] = encs[0][:6]
+                elif DEEPFACE_AVAILABLE:
+                    # DeepFace represent returns embedding but not locations; include embedding length
+                    img_np = _np_image_from_pil(pil)
+                    emb = DeepFace.represent(img_np, model_name='Facenet', enforce_detection=False)
+                    result['backend'] = 'deepface'
+                    # emb can be nested; try to get length
+                    try:
+                        if isinstance(emb, list) and emb and isinstance(emb[0], dict) and 'embedding' in emb[0]:
+                            result['embedding_length'] = len(emb[0]['embedding'])
+                        elif isinstance(emb, list) and all(isinstance(x, (int, float)) for x in emb):
+                            result['embedding_length'] = len(emb)
+                    except Exception:
+                        pass
+                else:
+                    result['note'] = 'No face backend (face_recognition or DeepFace) available on server.'
+            except Exception as ex:
+                result['face_error'] = str(ex)
+                result['face_trace'] = traceback.format_exc()
+
+            return JsonResponse(result)
+        except Exception as ex:
+            result['error'] = str(ex)
+            result['trace'] = traceback.format_exc()
+            return JsonResponse(result, status=500)
+
+    # GET -> render form
+    return render(request, 'face_diagnose.html', {})
 
 
 @login_required
@@ -474,6 +1372,7 @@ def teacher_results(request):
     students = []
     selected_section = ''
     sections = []
+    active_period = get_active_academic_period()
 
     if request.method == 'POST':
         course_id = request.POST.get('course_id')
@@ -492,7 +1391,6 @@ def teacher_results(request):
             if not selected_course:
                 messages.error(request, 'Please select a course before saving results.')
                 return redirect('teacher_results')
-            semester = request.POST.get('semester', '').strip()
             student_ids = request.POST.getlist('student_ids')
             marks_obtained = request.POST.getlist('marks_obtained')
             total_marks = request.POST.getlist('total_marks')
@@ -509,7 +1407,9 @@ def teacher_results(request):
                 CourseResult.objects.update_or_create(
                     student=student,
                     course=selected_course,
-                    semester=int(semester) if semester else 1,
+                    academic_year=active_period.academic_year,
+                    semester=active_period.semester,
+                    term=active_period.term,
                     defaults={
                         'marks_obtained': obtained,
                         'total_marks': total,
@@ -528,6 +1428,8 @@ def teacher_results(request):
         'students': students,
         'selected_section': selected_section,
         'sections': sections,
+        'term_choices': Student.TERM_CHOICES,
+        'active_period': active_period,
     }
     return render(request, 'teacher_results.html', context)
 
@@ -539,11 +1441,14 @@ def teacher_assignments(request):
         return redirect('teacher_profile_setup')
 
     courses = Course.objects.filter(teacher=teacher_profile).order_by('code')
+    active_period = get_active_academic_period()
     selected_course = None
     students = []
     selected_section = ''
     sections = []
-    assignments = []
+    assignments = list(Assignment.objects.filter(course__in=courses, academic_period=active_period).select_related('course').order_by('course__code', 'due_date', 'title'))
+    submissions = []
+    selected_assignment = None
 
     if request.method == 'POST':
         course_id = request.POST.get('course_id')
@@ -552,12 +1457,131 @@ def teacher_assignments(request):
 
         if course_id:
             selected_course = get_object_or_404(courses, id=course_id)
+            assignment_id = request.POST.get('assignment_id')
+            if assignment_id:
+                selected_assignment = get_object_or_404(
+                    Assignment, id=assignment_id, course=selected_course,
+                )
             sections = [selected_course.section] if selected_course.section else []
             if selected_section and selected_course.section and selected_section.lower() != selected_course.section.lower():
                 students = []
             else:
                 students = list(selected_course.students.all())
-            assignments = list(selected_course.assignments.all())
+            assignments = list(selected_course.assignments.filter(academic_period=active_period).order_by('due_date', 'title'))
+            submissions_query = selected_course.submissions.filter(academic_period=active_period, submission_type='assignment')
+            if selected_assignment:
+                submissions_query = submissions_query.filter(assignment=selected_assignment)
+            submissions = list(submissions_query.select_related(
+                'student', 'assignment', 'assignment_mark'
+            ).all())
+            if selected_assignment:
+                submitted_student_ids = {submission.student_id for submission in submissions}
+                students = [student for student in students if student.id in submitted_student_ids]
+            for student in students:
+                grade_query = AssignmentGrade.objects.filter(
+                    student=student,
+                    course=selected_course,
+                )
+                if selected_assignment:
+                    grade_query = grade_query.filter(assignment_name=selected_assignment.title)
+                student.existing_assignment_grade = grade_query.order_by('-date', '-id').first()
+
+        if action == 'delete_assignment':
+            if not selected_course:
+                messages.error(request, 'Select the assignment course before deleting it.')
+                return redirect('teacher_assignments')
+            assignment = get_object_or_404(selected_course.assignments, id=request.POST.get('assignment_id'))
+            assignment.delete()
+            messages.success(request, 'Assignment deleted successfully.')
+            return redirect('teacher_assignments')
+
+        if action == 'mark_submission':
+            if not selected_course:
+                messages.error(request, 'Please select the submission course before marking work.')
+                return redirect('teacher_assignments')
+            submission = get_object_or_404(
+                Submission.objects.select_related('assignment'),
+                id=request.POST.get('submission_id'),
+                course=selected_course,
+            )
+            if selected_assignment and submission.assignment_id != selected_assignment.id:
+                messages.error(request, 'This submission does not belong to the selected assignment.')
+                return redirect('teacher_assignments')
+            try:
+                marks = float(request.POST.get('marks', '0'))
+                max_marks = float(request.POST.get('max_marks', '100'))
+            except (TypeError, ValueError):
+                messages.error(request, 'Marks must be valid numbers.')
+                return redirect('teacher_assignments')
+            if max_marks <= 0 or marks < 0 or marks > max_marks:
+                messages.error(request, 'Marks must be between zero and the maximum marks.')
+                return redirect('teacher_assignments')
+            is_correct_value = request.POST.get('is_correct')
+            is_correct = True if is_correct_value == 'correct' else False if is_correct_value == 'wrong' else None
+            feedback = request.POST.get('feedback', '').strip()
+            AssignmentMark.objects.update_or_create(
+                submission=submission,
+                defaults={
+                    'marks': marks,
+                    'is_correct': is_correct,
+                    'feedback': feedback,
+                    'checked_by': teacher_profile,
+                },
+            )
+            if submission.submission_type == 'assignment':
+                AssignmentGrade.objects.update_or_create(
+                    submission=submission,
+                    defaults={
+                        'student': submission.student,
+                        'course': submission.course,
+                        'assignment_name': submission.assignment.title if submission.assignment else submission.title,
+                        'score': marks,
+                        'max_score': max_marks,
+                        'date': timezone.localdate(),
+                        'due_date': submission.assignment.due_date if submission.assignment else None,
+                        'teacher': teacher_profile,
+                    },
+                )
+                active_period = get_active_academic_period(submission.student)
+                calculate_course_result(
+                    submission.student, submission.course, active_period.academic_year,
+                    active_period.semester, active_period.term, teacher_profile,
+                )
+                for exam_result in ExamResult.objects.filter(student=submission.student, course=submission.course):
+                    exam_result.refresh_grade()
+            else:
+                exam_type = request.POST.get('exam_type') or 'mid_term'
+                if exam_type not in dict(ExamResult.EXAM_TYPES):
+                    messages.error(request, 'Choose a valid examination type.')
+                    return redirect('teacher_assignments')
+                submission.exam_type = exam_type
+                submission.save(update_fields=['exam_type'])
+                active_period = get_active_academic_period(submission.student)
+                ExamResult.objects.update_or_create(
+                    student=submission.student,
+                    course=submission.course,
+                    academic_year=active_period.academic_year,
+                    semester=active_period.semester,
+                    term=active_period.term,
+                    exam_type=exam_type,
+                    defaults={
+                        'marks_obtained': marks,
+                        'total_marks': max_marks,
+                        'remarks': feedback,
+                        'teacher': teacher_profile,
+                    },
+                )
+                exam_result = ExamResult.objects.get(
+                    student=submission.student,
+                    course=submission.course,
+                    academic_year=active_period.academic_year,
+                    semester=active_period.semester,
+                    term=active_period.term,
+                    exam_type=exam_type,
+                )
+                exam_result.refresh_grade()
+            messages.success(request, 'Submission marked and academic records updated.')
+            return redirect('teacher_assignments')
 
         if action == 'create_assignment':
             if not selected_course:
@@ -574,6 +1598,7 @@ def teacher_assignments(request):
                 title=title,
                 description=description,
                 due_date=parse_date(due_date) or due_date,
+                file=request.FILES.get('assignment_file'),
             )
             messages.success(request, 'Assignment created successfully.')
             return redirect('teacher_assignments')
@@ -609,6 +1634,11 @@ def teacher_assignments(request):
                     attachment=attachment,
                     teacher=teacher_profile,
                 )
+                active_period = get_active_academic_period(student)
+                calculate_course_result(
+                    student, selected_course, active_period.academic_year,
+                    active_period.semester, active_period.term, teacher_profile,
+                )
             messages.success(request, 'Assignment marks saved successfully.')
             return redirect('teacher_assignments')
 
@@ -620,8 +1650,54 @@ def teacher_assignments(request):
         'selected_section': selected_section,
         'sections': sections,
         'assignments': assignments,
+        'submissions': submissions,
+        'selected_assignment': selected_assignment,
     }
     return render(request, 'teacher_assignments.html', context)
+
+
+@login_required
+def submission_review(request, submission_id):
+    submission = get_object_or_404(
+        Submission.objects.select_related('student', 'course', 'assignment', 'assignment_mark'),
+        id=submission_id,
+    )
+    if request.user.is_staff:
+        teacher = Teacher.objects.filter(email=request.user.email).first()
+        allowed = teacher and submission.course.teacher_id == teacher.id
+        viewer_role = 'teacher'
+    else:
+        student = Student.objects.filter(email=request.user.email).first()
+        verified_id = request.session.get('verified_student_id')
+        if verified_id:
+            student = Student.objects.filter(id=verified_id).first() or student
+        allowed = student and submission.student_id == student.id
+        viewer_role = 'student'
+    if not allowed:
+        return redirect('unauthorized')
+    if request.method == 'POST' and viewer_role == 'teacher':
+        if request.POST.get('action') != 'save_drawing':
+            return JsonResponse({'status': 'error', 'message': 'Invalid drawing action.'}, status=400)
+        try:
+            strokes = json.loads(request.POST.get('strokes', '[]'))
+        except (TypeError, ValueError):
+            return JsonResponse({'status': 'error', 'message': 'Invalid drawing data.'}, status=400)
+        if not isinstance(strokes, list):
+            return JsonResponse({'status': 'error', 'message': 'Invalid drawing data.'}, status=400)
+        PaperDrawing.objects.update_or_create(
+            submission=submission,
+            defaults={'teacher': teacher, 'strokes': strokes},
+        )
+        return JsonResponse({'status': 'success', 'message': 'Drawing saved for the student.'})
+    return render(request, 'submission_review.html', {
+        'submission': submission,
+        'viewer_role': viewer_role,
+        'drawing': getattr(submission, 'paper_drawing', None),
+        'file_exists': bool(
+            submission.uploaded_file
+            and submission.uploaded_file.storage.exists(submission.uploaded_file.name)
+        ),
+    })
 
 
 @login_required
@@ -635,6 +1711,10 @@ def teacher_exams(request):
     students = []
     selected_section = ''
     sections = []
+    submissions = []
+    active_period = get_active_academic_period()
+    exams = list(Exam.objects.filter(course__in=courses, academic_period=active_period, is_open=True).select_related('course'))
+    selected_exam = None
 
     if request.method == 'POST':
         course_id = request.POST.get('course_id')
@@ -643,11 +1723,127 @@ def teacher_exams(request):
 
         if course_id:
             selected_course = get_object_or_404(courses, id=course_id)
+            exams = list(selected_course.exams.filter(academic_period=active_period, is_open=True))
+            exam_id = request.POST.get('exam_id')
+            if exam_id:
+                selected_exam = get_object_or_404(Exam, id=exam_id, course=selected_course)
             sections = [selected_course.section] if selected_course.section else []
             if selected_section and selected_course.section and selected_section.lower() != selected_course.section.lower():
                 students = []
             else:
                 students = list(selected_course.students.all())
+            submission_query = selected_course.submissions.filter(
+                academic_period=active_period,
+                submission_type='answer_sheet',
+            )
+            if selected_exam:
+                submission_query = submission_query.filter(exam=selected_exam)
+            else:
+                submission_query = submission_query.filter(exam_type=request.POST.get('exam_type', 'mid_term'))
+            submissions = list(submission_query.select_related('student', 'assignment_mark', 'exam').all())
+            exam_results = ExamResult.objects.filter(
+                student__in=[submission.student_id for submission in submissions],
+                course=selected_course,
+                academic_year=active_period.academic_year,
+                semester=active_period.semester,
+                term=active_period.term,
+                exam_type=selected_exam.exam_type if selected_exam else request.POST.get('exam_type', 'mid_term'),
+            )
+            exam_results_by_student = {result.student_id: result for result in exam_results}
+            for submission in submissions:
+                submission.existing_exam_result = exam_results_by_student.get(submission.student_id)
+            selected_exam_type = selected_exam.exam_type if selected_exam else request.POST.get('exam_type', 'mid_term')
+            for student in students:
+                student.existing_exam_result = ExamResult.objects.filter(
+                    student=student,
+                    course=selected_course,
+                    exam_type=selected_exam_type,
+                    academic_year=active_period.academic_year,
+                    semester=active_period.semester,
+                    term=active_period.term,
+                ).first()
+
+        if action == 'delete_exam':
+            if not selected_course:
+                messages.error(request, 'Select the exam course before deleting it.')
+                return redirect('teacher_exams')
+            exam = get_object_or_404(selected_course.exams, id=request.POST.get('exam_id'))
+            exam.delete()
+            messages.success(request, 'Exam deleted successfully.')
+            return redirect('teacher_exams')
+
+        if action == 'create_exam':
+            if not selected_course:
+                messages.error(request, 'Select a course before creating an exam.')
+                return redirect('teacher_exams')
+            title = request.POST.get('title', '').strip()
+            exam_type = request.POST.get('exam_type', '').strip()
+            if not title or exam_type not in dict(Exam.EXAM_TYPES):
+                messages.error(request, 'Provide an exam title and choose Mid Term or Final Term.')
+                return redirect('teacher_exams')
+            Exam.objects.create(
+                course=selected_course, teacher=teacher_profile, title=title,
+                exam_type=exam_type,
+                instructions=request.POST.get('instructions', '').strip(),
+                file=request.FILES.get('exam_file'),
+                due_date=parse_date(request.POST.get('due_date', '').strip()),
+            )
+            messages.success(request, 'Exam created. Students can now submit answer sheets.')
+            return redirect('teacher_exams')
+
+        if action == 'mark_submission':
+            if not selected_course:
+                messages.error(request, 'Please select a course before marking an answer sheet.')
+                return redirect('teacher_exams')
+            exam_type = selected_exam.exam_type if selected_exam else request.POST.get('exam_type', 'mid_term')
+            submission = get_object_or_404(
+                Submission.objects.select_related('student', 'course'),
+                id=request.POST.get('submission_id'),
+                course=selected_course,
+                submission_type='answer_sheet',
+                exam_type=exam_type,
+            )
+            try:
+                marks = float(request.POST.get('marks', '0'))
+                total_marks = float(request.POST.get('total_marks', '100'))
+            except (TypeError, ValueError):
+                messages.error(request, 'Marks must be valid numbers.')
+                return redirect('teacher_exams')
+            if total_marks <= 0 or marks < 0 or marks > total_marks:
+                messages.error(request, 'Marks must be between zero and the maximum marks.')
+                return redirect('teacher_exams')
+            feedback = request.POST.get('feedback', '').strip()
+            AssignmentMark.objects.update_or_create(
+                submission=submission,
+                defaults={'marks': marks, 'feedback': feedback, 'checked_by': teacher_profile},
+            )
+            ExamResult.objects.update_or_create(
+                student=submission.student,
+                course=selected_course,
+                academic_year=active_period.academic_year,
+                semester=active_period.semester,
+                term=active_period.term,
+                exam_type=exam_type,
+                defaults={
+                    'marks_obtained': marks,
+                    'total_marks': total_marks,
+                    'remarks': feedback,
+                    'teacher': teacher_profile,
+                },
+            )
+            exam_result = ExamResult.objects.get(
+                student=submission.student, course=selected_course,
+                academic_year=active_period.academic_year,
+                semester=active_period.semester,
+                term=active_period.term, exam_type=exam_type,
+            )
+            exam_result.refresh_grade()
+            calculate_course_result(
+                submission.student, selected_course, active_period.academic_year,
+                active_period.semester, active_period.term, teacher_profile,
+            )
+            messages.success(request, 'Answer sheet marked and exam result updated.')
+            return redirect('teacher_exams')
 
         if action == 'save':
             if not selected_course:
@@ -670,6 +1866,9 @@ def teacher_exams(request):
                 ExamResult.objects.update_or_create(
                     student=student,
                     course=selected_course,
+                    academic_year=active_period.academic_year,
+                    semester=active_period.semester,
+                    term=active_period.term,
                     exam_type=exam_type,
                     defaults={
                         'marks_obtained': obtained,
@@ -679,6 +1878,18 @@ def teacher_exams(request):
                         'teacher': teacher_profile,
                     },
                 )
+                calculate_course_result(
+                    student, selected_course, active_period.academic_year,
+                    active_period.semester, active_period.term, teacher_profile,
+                )
+                ExamResult.objects.get(
+                    student=student,
+                    course=selected_course,
+                    academic_year=active_period.academic_year,
+                    semester=active_period.semester,
+                    term=active_period.term,
+                    exam_type=exam_type,
+                ).refresh_grade()
             messages.success(request, 'Exam results saved successfully.')
             return redirect('teacher_exams')
 
@@ -689,34 +1900,175 @@ def teacher_exams(request):
         'students': students,
         'selected_section': selected_section,
         'sections': sections,
+        'submissions': submissions,
+        'active_period': active_period,
+        'exams': exams,
+        'selected_exam': selected_exam,
     }
     return render(request, 'teacher_exams.html', context)
 
 
 @login_required
 def student_academic_report(request):
-    student_id = request.session.get("verified_student_id")
-    if not student_id:
-        return redirect("student_verify")
-
-    student_profile = get_object_or_404(Student, id=student_id)
+    verified_student_id = request.session.get("verified_student_id")
+    student_profile = Student.objects.filter(id=verified_student_id).first() if verified_student_id else None
+    if not student_profile:
+        student_profile = Student.objects.filter(email=request.user.email).first()
     if not student_profile:
         return redirect('student_profile_setup')
 
-    attendance_records = AttendanceRecord.objects.filter(student=student_profile).select_related('course')
-    course_results = CourseResult.objects.filter(student=student_profile).select_related('course')
-    assignment_grades = AssignmentGrade.objects.filter(student=student_profile).select_related('course')
-    submissions = Submission.objects.filter(student=student_profile).select_related('course')
-    exam_results = ExamResult.objects.filter(student=student_profile).select_related('course')
+    active_period = get_active_academic_period(student_profile)
+    enrolled_courses = get_period_courses(student_profile, active_period)
+    refresh_student_course_results(student_profile, active_period)
+    current_semester = active_period.semester
+    current_term = active_period.term
+    attendance_records = AttendanceRecord.objects.filter(student=student_profile, course__in=enrolled_courses, academic_period=active_period).select_related('course')
+    course_results = CourseResult.objects.filter(
+        student=student_profile,
+        course__in=enrolled_courses,
+        academic_year=active_period.academic_year,
+        semester=current_semester,
+        term=current_term,
+    ).select_related('course')
+    assignment_grades = AssignmentGrade.objects.filter(
+        student=student_profile,
+        course__in=enrolled_courses,
+        academic_period=active_period,
+    ).select_related('course', 'submission__assignment_mark')
+    submissions = Submission.objects.filter(student=student_profile, academic_period=active_period).select_related('course')
+    exam_results = ExamResult.objects.filter(
+        student=student_profile,
+        course__in=enrolled_courses,
+        academic_year=active_period.academic_year,
+        semester=current_semester,
+        term=current_term,
+    ).select_related('course')
+    if not exam_results.exists() and not course_results.exists():
+        # Read legacy records only when the active period has no stored result.
+        exam_results = ExamResult.objects.filter(
+            student=student_profile,
+            course__in=enrolled_courses,
+            semester=1,
+            term='fall',
+        ).select_related('course')
+
+    GRADE_SCALE = [
+        {'min': 80, 'max': 100, 'grade': 'A+', 'cgpa_point': 4.00},
+        {'min': 70, 'max': 79.99, 'grade': 'A', 'cgpa_point': 3.70},
+        {'min': 60, 'max': 69.99, 'grade': 'B', 'cgpa_point': 3.00},
+        {'min': 50, 'max': 59.99, 'grade': 'C', 'cgpa_point': 2.50},
+        {'min': 40, 'max': 49.99, 'grade': 'D', 'cgpa_point': 2.00},
+        {'min': 0, 'max': 39.99, 'grade': 'F', 'cgpa_point': 0.00},
+    ]
+
+    def grade_from_percentage(value):
+        if value is None:
+            return None, None
+        for entry in GRADE_SCALE:
+            if entry['min'] <= value <= entry['max']:
+                return entry['grade'], entry['cgpa_point']
+        return 'F', 0.00
+
+    course_result_rows = []
+    semester_cgpa_points = []
+    for course in enrolled_courses:
+        course_attendance_records = attendance_records.filter(course=course)
+        attendance_total = course_attendance_records.count()
+        attendance_percentage = round(
+            course_attendance_records.filter(present=True).count() / attendance_total * 100,
+            2,
+        ) if attendance_total else 0
+
+        course_assignments = assignment_grades.filter(course=course)
+        assignment_average = round(
+            sum(item.percentage for item in course_assignments) / course_assignments.count(),
+            2,
+        ) if course_assignments.exists() else 0
+        required_assignments = Assignment.objects.filter(course=course)
+        graded_assignment_names = {item.assignment_name.strip().lower() for item in course_assignments}
+        all_assignments_graded = all(
+            assignment.title.strip().lower() in graded_assignment_names
+            for assignment in required_assignments
+        )
+
+        mid_result = exam_results.filter(course=course, exam_type='mid_term').order_by('-entered_on', '-id').first()
+        final_result = exam_results.filter(course=course, exam_type='final_term').order_by('-entered_on', '-id').first()
+
+        course_percentage = None
+        course_grade = None
+        course_cgpa = None
+        if (
+            mid_result and final_result and course_assignments.exists() and attendance_total
+            and all_assignments_graded
+        ):
+            weighted_total = 0.0
+            weighted_total += attendance_percentage * 0.10
+            weighted_total += assignment_average * 0.10
+            if mid_result:
+                weighted_total += mid_result.percentage * 0.40
+            if final_result:
+                weighted_total += final_result.percentage * 0.40
+            course_percentage = round(weighted_total, 2)
+            course_grade, course_cgpa = grade_from_percentage(course_percentage)
+
+        legacy_result = course_results.filter(course=course).first()
+        if course_percentage is None and legacy_result:
+            course_percentage = round(legacy_result.percentage, 2)
+            course_grade, course_cgpa = grade_from_percentage(course_percentage)
+
+        course_result_rows.append({
+            'course': course,
+            'result': legacy_result,
+            'computed_percentage': course_percentage,
+            'computed_grade': course_grade,
+            'computed_cgpa': course_cgpa,
+        })
+        if course_percentage is not None:
+            semester_cgpa_points.append(course_cgpa if course_cgpa is not None else 0.0)
+
+    sgpa = round(sum(semester_cgpa_points) / len(semester_cgpa_points), 2) if semester_cgpa_points else 0
+    historical_periods = {}
+    for result in CourseResult.objects.filter(student=student_profile, course__in=enrolled_courses):
+        grade, point = grade_from_percentage(result.percentage)
+        historical_periods.setdefault((result.academic_year, result.semester, result.term), []).append(point)
+    historical_periods[(active_period.academic_year, current_semester, current_term)] = semester_cgpa_points
+    semester_gpas = [sum(points) / len(points) for points in historical_periods.values() if points]
+    cgpa = round(sum(semester_gpas) / len(semester_gpas), 2) if semester_gpas else 0
+    cgpa_percentage = round(cgpa * 25, 2) if cgpa else 0
+    semester_history = []
+    running_points = []
+    for period_key in sorted(historical_periods):
+        points = historical_periods[period_key]
+        period_sgpa = round(sum(points) / len(points), 2) if points else 0
+        running_points.extend(points)
+        period_cgpa = round(sum(running_points) / len(running_points), 2) if running_points else 0
+        academic_year, semester, term = period_key
+        semester_history.append({
+            'academic_year': academic_year,
+            'semester': semester,
+            'term': 'Summer' if term == 'summer' else 'Fall',
+            'course_count': len(points),
+            'sgpa': period_sgpa,
+            'cgpa': period_cgpa,
+        })
+    semester_history.reverse()
 
     context = {
         'student': student_profile,
+        'enrolled_courses': enrolled_courses,
+        'current_semester': current_semester,
+        'current_term': current_term,
+        'active_period': active_period,
         'attendance_records': attendance_records,
         'course_results': course_results,
+        'course_result_rows': course_result_rows,
         'assignment_grades': assignment_grades,
         'submissions': submissions,
         'exam_results': exam_results,
-        'cgpa': round(sum(result.percentage for result in course_results) / len(course_results), 2) if course_results else 0,
+        'cgpa': cgpa,
+        'sgpa': sgpa,
+        'cgpa_percentage': cgpa_percentage,
+        'semester_history': semester_history,
     }
     return render(request, 'student_academic_report.html', context)
 
@@ -752,17 +2104,33 @@ def student_submissions(request):
     if not student:
         return redirect("student_profile_setup")
 
-    courses = student.courses.all()
-    submissions = student.submissions.all()
-    assignments = Assignment.objects.filter(course__in=courses).order_by('course__code', 'due_date', 'title')
+    active_period = get_active_academic_period(student)
+    courses = get_period_courses(student, active_period)
+    submissions = student.submissions.select_related(
+        'course', 'assignment', 'assignment_mark',
+    ).filter(academic_period=active_period).all()
+    assignments = Assignment.objects.filter(course__in=courses, academic_period=active_period).order_by('course__code', 'due_date', 'title')
+    exams = Exam.objects.filter(course__in=courses, academic_period=active_period, is_open=True).order_by('course__code', 'due_date', 'title')
 
     if request.method == "POST":
 
         course_id = request.POST.get("course_id")
         submission_type = request.POST.get("submission_type")
-        title = request.POST.get("title")
+        exam_type = request.POST.get("exam_type") if submission_type == 'answer_sheet' else None
+        exam_id = request.POST.get('exam_id') if submission_type == 'answer_sheet' else None
+        title = request.POST.get("title") or ''
         uploaded_file = request.FILES.get("uploaded_file")
         assignment_id = request.POST.get("assignment_id")
+
+        if not uploaded_file:
+            messages.error(request, "Please choose a file to upload.")
+            return redirect("student_submissions")
+
+        allowed_extensions = {'.pdf', '.doc', '.docx', '.jpg', '.jpeg'}
+        file_extension = os.path.splitext(uploaded_file.name)[1].lower()
+        if file_extension not in allowed_extensions:
+            messages.error(request, "Only PDF, DOC, DOCX, JPG, and JPEG files are allowed.")
+            return redirect("student_submissions")
 
         course = get_object_or_404(
             Course,
@@ -787,14 +2155,32 @@ def student_submissions(request):
                 messages.error(request, "Please select a valid assignment for this course.")
                 return redirect("student_submissions")
 
-        Submission.objects.create(
+        exam = None
+        if submission_type == 'answer_sheet':
+            exam = Exam.objects.filter(id=exam_id, course=course, is_open=True).first()
+            if not exam:
+                messages.error(request, 'Please select an active exam created by your teacher.')
+                return redirect('student_submissions')
+            exam_type = exam.exam_type
+            title = title or exam.title
+
+        submission = Submission.objects.create(
             student=student,
             course=course,
             assignment=assignment,
+            exam=exam,
             submission_type=submission_type,
+            exam_type=exam_type,
             title=title,
             uploaded_file=uploaded_file
         )
+
+        TeacherNotification.objects.filter(
+            student=student,
+            course=course,
+            assignment=assignment,
+            exam=exam,
+        ).delete()
 
 
         messages.success(
@@ -814,6 +2200,7 @@ def student_submissions(request):
         "courses": courses,
         "submissions": submissions,
         "assignments": assignments,
+        "exams": exams,
     }
 
 
@@ -888,6 +2275,126 @@ def teacher_course_detail(request, course_id):
 
 
 @login_required
+def teacher_student_profile(request, student_id):
+    teacher_profile = Teacher.objects.filter(email=request.user.email).first()
+    if not teacher_profile and not request.user.is_superuser:
+        return redirect('teacher_profile_setup')
+
+    if request.user.is_superuser:
+        student = get_object_or_404(Student, id=student_id)
+        courses = student.courses.all().order_by('code')
+    else:
+        teacher_courses = Course.objects.filter(teacher=teacher_profile)
+        student = get_object_or_404(Student, id=student_id, courses__in=teacher_courses)
+        courses = student.courses.filter(teacher=teacher_profile).order_by('code')
+    attendance_records = AttendanceRecord.objects.filter(
+        student=student,
+        course__in=courses,
+    ).select_related('course').order_by('-date')
+    assignment_grades = AssignmentGrade.objects.filter(
+        student=student,
+        course__in=courses,
+    ).select_related('course').order_by('-date')
+    exam_results = ExamResult.objects.filter(
+        student=student,
+        course__in=courses,
+    ).select_related('course').order_by('-entered_on')
+    attendance_total = attendance_records.count()
+    attendance_percentage = round(
+        attendance_records.filter(present=True).count() / attendance_total * 100,
+        1,
+    ) if attendance_total else 0
+    average_marks = round(
+        sum(grade.percentage for grade in assignment_grades) / assignment_grades.count(),
+        1,
+    ) if assignment_grades.exists() else 0
+    grade_scale = (
+        (80, 'A+', 4.00),
+        (70, 'A', 3.70),
+        (60, 'B', 3.00),
+        (50, 'C', 2.50),
+        (40, 'D', 2.00),
+        (0, 'F', 0.00),
+    )
+    course_summaries = []
+    current_points = []
+    for course in courses:
+        course_attendance = attendance_records.filter(course=course)
+        attendance_percentage = (
+            course_attendance.filter(present=True).count() / course_attendance.count() * 100
+            if course_attendance.exists() else 0
+        )
+        course_assignments = assignment_grades.filter(course=course)
+        assignment_average = (
+            sum(item.percentage for item in course_assignments) / course_assignments.count()
+            if course_assignments.exists() else 0
+        )
+        mid_exam = exam_results.filter(
+            course=course, semester=student.semester, term=student.term, exam_type='mid_term'
+        ).order_by('-entered_on', '-id').first()
+        final_exam = exam_results.filter(
+            course=course, semester=student.semester, term=student.term, exam_type='final_term'
+        ).order_by('-entered_on', '-id').first()
+        if mid_exam or final_exam:
+            final_total = round(
+                attendance_percentage * 0.10
+                + assignment_average * 0.10
+                + (mid_exam.percentage * 0.40 if mid_exam else 0)
+                + (final_exam.percentage * 0.40 if final_exam else 0),
+                2,
+            )
+            grade, point = next((item[1], item[2]) for item in grade_scale if final_total >= item[0])
+            current_points.append(point)
+        else:
+            final_total = None
+            grade = None
+        course_summaries.append({
+            'course': course,
+            'final_total': final_total,
+            'grade': grade,
+        })
+    sgpa = round(sum(current_points) / len(current_points), 2) if current_points else 0
+    historical_periods = {}
+    historical_years = {}
+    for result in CourseResult.objects.filter(student=student, course__in=courses):
+        point = next((item[2] for item in grade_scale if result.percentage >= item[0]), 0.00)
+        historical_periods.setdefault((result.semester, result.term), []).append(point)
+        historical_years[(result.semester, result.term)] = result.academic_year
+    historical_periods[(student.semester, student.term)] = current_points
+    semester_gpas = [sum(points) / len(points) for points in historical_periods.values() if points]
+    cgpa = round(sum(semester_gpas) / len(semester_gpas), 2) if semester_gpas else 0
+    overall_final_average = round(sgpa * 25, 2) if sgpa else 0
+    semester_sgpas = [
+        {
+            'semester': semester,
+            'term': dict(Student.TERM_CHOICES).get(term, term.title()),
+            'academic_year': historical_years.get((semester, term), timezone.now().year),
+            'sgpa': round(sum(points) / len(points), 2),
+        }
+        for (semester, term), points in sorted(historical_periods.items())
+        if points
+    ]
+
+    context = {
+        'teacher': teacher_profile,
+        'student': student,
+        'courses': courses,
+        'payments': Payment.objects.filter(student=student).order_by('-created_at'),
+        'attendance_records': attendance_records,
+        'assignment_grades': assignment_grades,
+        'exam_results': exam_results,
+        'attendance_percentage': attendance_percentage,
+        'average_marks': average_marks,
+        'course_summaries': course_summaries,
+        'overall_final_average': overall_final_average,
+        'sgpa': sgpa,
+        'cgpa': cgpa,
+        'semester_sgpas': semester_sgpas,
+    }
+    return render(request, 'teacher_student_profile.html', context)
+
+
+@login_required
 def manage_courses(request):
     # Require explicit permission to add courses
     if not request.user.has_perm('accounts.add_course'):
@@ -899,10 +2406,18 @@ def manage_courses(request):
         if course_id:
             course = Course.objects.filter(id=course_id).first()
             teacher_id = request.POST.get(f'teacher_id_{course_id}', '').strip()
+            attendance_start_time = request.POST.get(f'attendance_start_time_{course_id}', '').strip() or None
+            attendance_end_time = request.POST.get(f'attendance_end_time_{course_id}', '').strip() or None
+            semester_start_date = request.POST.get(f'semester_start_date_{course_id}', '').strip() or None
+            semester_end_date = request.POST.get(f'semester_end_date_{course_id}', '').strip() or None
             teacher = Teacher.objects.filter(id=teacher_id).first() if teacher_id else None
             if course:
                 course.teacher = teacher
-                course.save(update_fields=['teacher'])
+                course.attendance_start_time = attendance_start_time
+                course.attendance_end_time = attendance_end_time
+                course.semester_start_date = semester_start_date
+                course.semester_end_date = semester_end_date
+                course.save(update_fields=['teacher', 'attendance_start_time', 'attendance_end_time', 'semester_start_date', 'semester_end_date'])
                 messages.success(request, f'Teacher assignment updated for {course.code}.')
                 return redirect('manage_courses')
 
@@ -911,12 +2426,29 @@ def manage_courses(request):
         department = request.POST.get('department', '').strip()
         section = request.POST.get('section', '').strip()
         teacher_id = request.POST.get('teacher_id', '').strip()
+        attendance_start_time = request.POST.get('attendance_start_time', '').strip() or None
+        attendance_end_time = request.POST.get('attendance_end_time', '').strip() or None
+        semester_start_date = request.POST.get('semester_start_date', '').strip() or None
+        semester_end_date = request.POST.get('semester_end_date', '').strip() or None
         teacher = Teacher.objects.filter(id=teacher_id).first() if teacher_id else None
         if code and title and department:
-            course, created = Course.objects.get_or_create(code=code, defaults={'title': title, 'department': department, 'section': section, 'teacher': teacher})
-            if not created and teacher is not None:
+            course, created = Course.objects.get_or_create(code=code, defaults={
+                'title': title,
+                'department': department,
+                'section': section,
+                'teacher': teacher,
+                'attendance_start_time': attendance_start_time,
+                'attendance_end_time': attendance_end_time,
+                'semester_start_date': semester_start_date,
+                'semester_end_date': semester_end_date,
+            })
+            if not created:
                 course.teacher = teacher
-                course.save(update_fields=['teacher'])
+                course.attendance_start_time = attendance_start_time
+                course.attendance_end_time = attendance_end_time
+                course.semester_start_date = semester_start_date
+                course.semester_end_date = semester_end_date
+                course.save(update_fields=['teacher', 'attendance_start_time', 'attendance_end_time', 'semester_start_date', 'semester_end_date'])
             if created:
                 CourseAudit.objects.create(
                         course_code=course.code,
@@ -1411,7 +2943,17 @@ def enroll_student(request, student_id=None):
     if request.method == "POST":
         course_ids = request.POST.getlist('course_ids')
         if selected_student:
+            active_period = get_active_academic_period(selected_student)
+            selected_student.semester = active_period.semester
+            selected_student.term = active_period.term
+            selected_student.save(update_fields=['semester', 'term'])
             selected_student.courses.set(course_ids)
+            AcademicEnrollment.objects.filter(student=selected_student, academic_period=active_period).update(is_active=False)
+            AcademicEnrollment.objects.bulk_create(
+                [AcademicEnrollment(student=selected_student, course_id=course_id, academic_period=active_period) for course_id in course_ids],
+                ignore_conflicts=True,
+            )
+            AcademicEnrollment.objects.filter(student=selected_student, academic_period=active_period, course_id__in=course_ids).update(is_active=True)
             messages.success(request, f"{selected_student.full_name} enrolled successfully.")
             return redirect('enroll_student_for_student', student_id=selected_student.id)
 
@@ -1419,6 +2961,7 @@ def enroll_student(request, student_id=None):
         "students": students,
         "student": selected_student,
         "courses": courses,
+        "active_period": get_active_academic_period(selected_student),
     }
     return render(request, "enroll_students.html", context)
 
@@ -1433,6 +2976,7 @@ def add_student(request):
         date_of_birth = request.POST.get("date_of_birth", "").strip()
         department = request.POST.get("department", "").strip()
         semester = request.POST.get("semester", "").strip()
+        term = request.POST.get("term", "fall").strip().lower()
         admission_date = request.POST.get("admission_date", "").strip()
 
         context = {
@@ -1443,6 +2987,7 @@ def add_student(request):
             "date_of_birth": date_of_birth,
             "department": department,
             "semester": semester,
+            "term": term,
             "admission_date": admission_date,
             "phone_error": None,
             "error_message": None,
@@ -1472,6 +3017,7 @@ def add_student(request):
             date_of_birth=date_of_birth,
             department=department,
             semester=semester,
+            term=term if term in dict(Student.TERM_CHOICES) else 'fall',
             admission_date=admission_date,
         )
         messages.success(request, "Student added successfully.")
@@ -1491,10 +3037,11 @@ def edit_student(request, id):
         student.phone = request.POST.get("phone", "").strip()
         student.department = request.POST.get("department", "").strip()
         student.semester = request.POST.get("semester", "").strip()
+        student.term = request.POST.get("term", "fall").strip().lower()
 
         context = {"student": student, "phone_error": None, "error_message": None}
 
-        if not student.student_id or not student.full_name or not student.email or not student.phone or not student.department or not student.semester:
+        if not student.student_id or not student.full_name or not student.email or not student.phone or not student.department or not student.semester or student.term not in dict(Student.TERM_CHOICES):
             context["error_message"] = "Please fill in all required fields."
             return render(request, "edit_student.html", context)
 
@@ -1553,9 +3100,7 @@ def student_verify(request):
                 f"Welcome {student.full_name}"
             )
 
-            return redirect(
-                "student_portal"
-            )
+            return redirect("home")
 
         else:
 
@@ -1570,6 +3115,195 @@ def student_verify(request):
         "student_verify.html"
     )
 
+
+
+def _payment_student(request):
+    if request.user.is_staff or request.user.is_superuser:
+        return None
+    verified_id = request.session.get('verified_student_id')
+    return Student.objects.filter(id=verified_id).first() if verified_id else Student.objects.filter(email__iexact=request.user.email).first()
+
+
+def _sslcommerz_url(kind):
+    base = 'https://sandbox.sslcommerz.com' if settings.SSLCOMMERZ_IS_SANDBOX else 'https://securepay.sslcommerz.com'
+    if kind == 'validate':
+        return f'{base}/validator/api/validationserverAPI.php'
+    return f'{base}/gwprocess/v4/api.php'
+
+
+def _gateway_json(url, data):
+    request = UrlRequest(url, data=urlencode(data).encode('utf-8'), method='POST')
+    with urlopen(request, timeout=20) as response:
+        return json.loads(response.read().decode('utf-8'))
+
+
+@login_required
+def student_payment(request):
+    student = _payment_student(request)
+    if not student:
+        return redirect('unauthorized')
+
+    if request.method == 'POST':
+        try:
+            amount = Decimal(request.POST.get('amount', '').strip()).quantize(Decimal('0.01'))
+        except (InvalidOperation, AttributeError):
+            amount = Decimal('0')
+        if amount < Decimal('10.00'):
+            messages.error(request, 'Enter a valid payment amount of at least BDT 10.00.')
+            return redirect('student_payment')
+        customer_phone = request.POST.get('customer_phone', '').strip()
+        payment_method = request.POST.get('payment_method', 'card').strip()[:40]
+        phone_digits = ''.join(character for character in customer_phone if character.isdigit())
+        if len(phone_digits) < 10 or len(phone_digits) > 15:
+            messages.error(request, 'Enter a valid mobile number for payment verification.')
+            return redirect('student_payment')
+        if not settings.SSLCOMMERZ_STORE_ID or not settings.SSLCOMMERZ_STORE_PASSWORD:
+            messages.error(request, 'SSLCommerz is not configured yet. Add sandbox credentials to the environment first.')
+            return redirect('student_payment')
+
+        transaction_id = f'EDU-{student.student_id}-{uuid.uuid4().hex[:16].upper()}'
+        payment = Payment.objects.create(student=student, amount=amount, customer_phone=customer_phone, payment_method=payment_method, transaction_id=transaction_id, status='pending')
+        if settings.SSLCOMMERZ_DEMO_OTP and payment_method == 'mobile':
+            request.session['demo_payment_id'] = payment.id
+            request.session['demo_payment_otp'] = '123456'
+            request.session['demo_payment_phone'] = customer_phone
+            return redirect('student_payment_verify')
+        callback_base = request.build_absolute_uri('/')[:-1]
+        payload = {
+            'store_id': settings.SSLCOMMERZ_STORE_ID,
+            'store_passwd': settings.SSLCOMMERZ_STORE_PASSWORD,
+            'total_amount': str(amount),
+            'currency': 'BDT',
+            'tran_id': transaction_id,
+            'success_url': settings.SSLCOMMERZ_SUCCESS_URL or f'{callback_base}{dj_reverse("payment_success")}',
+            'fail_url': settings.SSLCOMMERZ_FAIL_URL or f'{callback_base}{dj_reverse("payment_fail")}',
+            'cancel_url': settings.SSLCOMMERZ_CANCEL_URL or f'{callback_base}{dj_reverse("payment_cancel")}',
+            'ipn_url': settings.SSLCOMMERZ_IPN_URL or f'{callback_base}{dj_reverse("payment_ipn")}',
+            'cus_name': student.full_name,
+            'cus_email': student.email,
+            'cus_phone': customer_phone,
+            'product_name': 'Student fee payment',
+            'product_category': 'Education',
+            'product_profile': 'general',
+            'shipping_method': 'NO',
+            'num_of_item': 1,
+            'value_a': student.student_id,
+        }
+        try:
+            result = _gateway_json(_sslcommerz_url('init'), payload)
+        except Exception:
+            payment.status = 'failed'
+            payment.save(update_fields=['status', 'updated_at'])
+            messages.error(request, 'SSLCommerz could not be reached. Please try again.')
+            return redirect('student_payment')
+        payment.gateway_response = result
+        payment.save(update_fields=['gateway_response', 'updated_at'])
+        gateway_url = result.get('GatewayPageURL')
+        if not gateway_url:
+            payment.status = 'failed'
+            payment.save(update_fields=['status', 'updated_at'])
+            messages.error(request, result.get('failedreason') or 'Payment session could not be created.')
+            return redirect('student_payment')
+        return render(request, 'payment_redirect.html', {'gateway_url': gateway_url})
+
+    return render(request, 'student_payment.html', {
+        'student': student,
+        'customer_phone': student.phone,
+        'payments': student.payments.all()[:10],
+        'sandbox': settings.SSLCOMMERZ_IS_SANDBOX,
+        'demo_otp': settings.SSLCOMMERZ_DEMO_OTP,
+    })
+
+
+@login_required
+def student_payment_verify(request):
+    student = _payment_student(request)
+    payment = Payment.objects.filter(id=request.session.get('demo_payment_id'), student=student, status='pending').first() if student else None
+    if not payment:
+        return redirect('student_payment')
+    if request.method == 'POST':
+        if request.POST.get('otp', '').strip() != request.session.get('demo_payment_otp'):
+            messages.error(request, 'Invalid demo OTP. Use the OTP shown on this page.')
+            return redirect('student_payment_verify')
+        payment.status = 'paid'
+        payment.gateway_transaction_id = f'DEMO-{payment.transaction_id}'
+        payment.gateway_validation_id = 'DEMO-VALIDATED'
+        payment.gateway_response = {'mode': 'demo_otp', 'phone': payment.customer_phone}
+        payment.save(update_fields=['status', 'gateway_transaction_id', 'gateway_validation_id', 'gateway_response', 'updated_at'])
+        request.session['last_payment_id'] = payment.id
+        for key in ('demo_payment_id', 'demo_payment_otp', 'demo_payment_phone'):
+            request.session.pop(key, None)
+        return redirect('student_payment_processing')
+    return render(request, 'student_payment_verify.html', {
+        'student': student,
+        'payment': payment,
+        'phone': request.session.get('demo_payment_phone', payment.customer_phone),
+        'demo_otp': request.session.get('demo_payment_otp'),
+    })
+
+
+@login_required
+def student_payment_processing(request):
+    student = _payment_student(request)
+    payment = Payment.objects.filter(id=request.session.get('last_payment_id'), student=student).first() if student else None
+    if not payment:
+        return redirect('student_payment')
+    return render(request, 'student_payment_processing.html', {'payment': payment})
+
+
+def _payment_callback(request, status):
+    transaction_id = request.POST.get('tran_id') or request.GET.get('tran_id')
+    payment = Payment.objects.filter(transaction_id=transaction_id).first()
+    if not payment:
+        return redirect('student_payment')
+    payment.gateway_transaction_id = request.POST.get('bank_tran_id', '') or request.GET.get('bank_tran_id', '')
+    payment.payment_method = request.POST.get('card_type', '') or request.GET.get('card_type', '')
+    payment.gateway_response = dict(request.POST.items()) or dict(request.GET.items())
+    validation_id = request.POST.get('val_id', '') or request.GET.get('val_id', '')
+    if status == 'paid':
+        if not validation_id or not settings.SSLCOMMERZ_STORE_ID or not settings.SSLCOMMERZ_STORE_PASSWORD:
+            status = 'failed'
+        else:
+            try:
+                validation = _gateway_json(_sslcommerz_url('validate'), {
+                    'val_id': validation_id,
+                    'store_id': settings.SSLCOMMERZ_STORE_ID,
+                    'store_passwd': settings.SSLCOMMERZ_STORE_PASSWORD,
+                    'format': 'json',
+                })
+                valid = validation.get('status') == 'VALID'
+                same_transaction = validation.get('tran_id') == payment.transaction_id
+                same_amount = Decimal(str(validation.get('amount', '0'))) == payment.amount
+                if not (valid and same_transaction and same_amount):
+                    status = 'failed'
+                payment.gateway_response['validation'] = validation
+            except Exception:
+                status = 'failed'
+        payment.gateway_validation_id = validation_id
+    payment.status = status
+    payment.save(update_fields=['gateway_transaction_id', 'payment_method', 'gateway_validation_id', 'gateway_response', 'status', 'updated_at'])
+    return redirect('student_payment')
+
+
+@csrf_exempt
+def payment_success(request):
+    return _payment_callback(request, 'paid')
+
+
+@csrf_exempt
+def payment_fail(request):
+    return _payment_callback(request, 'failed')
+
+
+@csrf_exempt
+def payment_cancel(request):
+    return _payment_callback(request, 'cancelled')
+
+
+@csrf_exempt
+def payment_ipn(request):
+    _payment_callback(request, 'paid')
+    return HttpResponse('OK')
 
 
 def student_portal(request):
@@ -1623,3 +3357,102 @@ def student_portal(request):
         request,
         "student_portal.html",context
     )
+
+
+@login_required
+def active_attendance_sessions_api(request):
+    # returns JSON list of active sessions relevant to the logged-in user
+    from .models import AttendanceSession
+    user = request.user
+    if user.is_staff:
+        teacher = Teacher.objects.filter(email=user.email).first()
+        qs = AttendanceSession.objects.filter(teacher=teacher, is_active=True) if teacher else AttendanceSession.objects.none()
+    else:
+        student = Student.objects.filter(email=user.email).first()
+        if not student:
+            return JsonResponse([], safe=False)
+        qs = AttendanceSession.objects.filter(course__in=student.courses.all(), is_active=True)
+
+    data = [
+        {
+            'session_id': s.session_id,
+            'course': s.course.code,
+            'course_title': s.course.title,
+            'start_time': s.start_time.isoformat(),
+        }
+        for s in qs.select_related('course')
+    ]
+    return JsonResponse(data, safe=False)
+
+
+@login_required
+def start_scheduled_attendance(request):
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'POST required'}, status=405)
+
+    student = Student.objects.filter(email=request.user.email).first()
+    verified_id = request.session.get('verified_student_id')
+    if verified_id:
+        student = Student.objects.filter(id=verified_id).first() or student
+    if not student:
+        return JsonResponse({'status': 'error', 'message': 'Student profile not found'}, status=404)
+
+    course = student.courses.filter(id=request.POST.get('course_id')).select_related('teacher').first()
+    if not course or not course.teacher:
+        return JsonResponse({'status': 'error', 'message': 'Select an enrolled course with an assigned teacher.'}, status=400)
+    requested_session_id = request.POST.get('session_id', '').strip()
+    if requested_session_id:
+        scheduled_session = AttendanceSession.objects.filter(
+            course=course,
+            session_id=requested_session_id,
+            scheduled_start__isnull=False,
+            scheduled_end__isnull=False,
+        ).first()
+        if not scheduled_session:
+            return JsonResponse({'status': 'error', 'message': 'The selected attendance session was not found.'}, status=404)
+    else:
+        scheduled_session = AttendanceSession.objects.filter(
+            course=course,
+            scheduled_start__isnull=False,
+            scheduled_end__isnull=False,
+        ).order_by('-scheduled_start').first()
+    if scheduled_session:
+        if not scheduled_session.attendance_is_open:
+            return JsonResponse({'status': 'error', 'message': 'Attendance is outside the scheduled class window.'}, status=400)
+        session = scheduled_session
+    else:
+        if not course.attendance_start_time or not course.attendance_end_time:
+            return JsonResponse({'status': 'error', 'message': 'No attendance time has been configured for this course.'}, status=400)
+        current_time = timezone.localtime().time()
+        if not (course.attendance_start_time <= current_time <= course.attendance_end_time):
+            return JsonResponse({
+                'status': 'error',
+                'message': f'Attendance is available from {course.attendance_start_time.strftime("%H:%M")} to {course.attendance_end_time.strftime("%H:%M")}.',
+            }, status=400)
+        session = AttendanceSession.objects.create(
+            session_id=str(uuid.uuid4()),
+            course=course,
+            teacher=course.teacher,
+            is_active=True,
+        )
+        _initialize_attendance_session_records(session)
+    return JsonResponse({'status': 'success', 'session_id': session.session_id, 'course': course.code})
+
+
+@login_required
+def project_chatbot(request):
+    if request.method not in ('GET', 'POST'):
+        return JsonResponse({'error': 'GET or POST required'}, status=405)
+    question = request.GET.get('q', '') if request.method == 'GET' else request.POST.get('q', '')
+    if len(question) > 500:
+        return JsonResponse({'error': 'Please keep questions under 500 characters.'}, status=400)
+    try:
+        verified_student_id = request.session.get('verified_student_id')
+        chatbot_student = Student.objects.filter(id=verified_student_id).first() if verified_student_id else None
+        answer = answer_project_question(request.user, question, student=chatbot_student)
+    except Exception:
+        return JsonResponse({'error': 'The assistant could not complete that search.'}, status=503)
+    return JsonResponse({'answer': answer, 'question': question})
+
+def reports(request):
+    return render(request, 'reports.html')

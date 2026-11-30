@@ -22,7 +22,7 @@
                 <tbody>
                     {% for student in students %}
                     <tr>
-                        <td>{{ student.full_name }}</td>
+                        <td><a href="{% url 'teacher_student_profile' student_id=student.id %}" class="student-link">{{ student.full_name }}</a></td>
                         <td>{{ student.student_id }}</td>
                         <td>{{ student.semester }}</td>
                     </tr>
@@ -44,7 +44,7 @@
                 <tbody>
                     {% for record in attendance_records %}
                     <tr>
-                        <td>{{ record.student.full_name }}</td>
+                        <td><a href="{% url 'teacher_student_profile' student_id=record.student.id %}" class="student-link">{{ record.student.full_name }}</a></td>
                         <td>{{ record.date }}</td>
                         <td>{% if record.present %}Present{% else %}Absent{% endif %}</td>
                         <td>{{ record.remarks }}</td>
@@ -67,7 +67,7 @@
                 <tbody>
                     {% for grade in assignment_grades %}
                     <tr>
-                        <td>{{ grade.student.full_name }}</td>
+                        <td><a href="{% url 'teacher_student_profile' student_id=grade.student.id %}" class="student-link">{{ grade.student.full_name }}</a></td>
                         <td>{{ grade.assignment_name }}</td>
                         <td>{{ grade.score }}</td>
                         <td>{{ grade.max_score }}</td>
@@ -86,18 +86,19 @@
         <div class="table-responsive">
             <table class="table table-striped align-middle">
                 <thead>
-                    <tr><th>Student</th><th>Exam Type</th><th>Marks</th><th>Grade</th></tr>
+                    <tr><th>Student</th><th>Exam Type</th><th>Marks</th><th>Final Total</th><th>Grade</th></tr>
                 </thead>
                 <tbody>
                     {% for result in exam_results %}
                     <tr>
-                        <td>{{ result.student.full_name }}</td>
+                        <td><a href="{% url 'teacher_student_profile' student_id=result.student.id %}" class="student-link">{{ result.student.full_name }}</a></td>
                         <td>{{ result.get_exam_type_display }}</td>
                         <td>{{ result.marks_obtained }}/{{ result.total_marks }}</td>
-                        <td>{{ result.grade_letter }}</td>
+                        <td>{{ result.percentage }}%</td>
+                        <td>{{ result.marks_grade }}</td>
                     </tr>
                     {% empty %}
-                    <tr><td colspan="4" class="text-center text-muted">No exam results yet.</td></tr>
+                    <tr><td colspan="5" class="text-center text-muted">No exam results yet.</td></tr>
                     {% endfor %}
                 </tbody>
             </table>
@@ -136,7 +137,7 @@
                 <tbody>
                     {% for submission in submissions %}
                     <tr>
-                        <td>{{ submission.student.full_name }}</td>
+                        <td><a href="{% url 'teacher_student_profile' student_id=submission.student.id %}" class="student-link">{{ submission.student.full_name }}</a></td>
                         <td>{% if submission.assignment %}{{ submission.assignment.title }}{% else %}N/A{% endif %}</td>
                         <td>{{ submission.get_submission_type_display }}</td>
                         <td>{{ submission.title }}</td>

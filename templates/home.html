@@ -3,15 +3,18 @@
 {% block title %}Home{% endblock %}
 
 {% block content %}
-<div class="container py-5">
+<div class="container py-5 landing-page">
     <div class="row align-items-center gy-5">
         <div class="col-lg-6">
-            <span class="badge bg-primary-soft text-primary mb-3">Institute Portal</span>
-            <h1 class="display-5 fw-bold">EduMind AI Institute Management</h1>
-            <p class="lead text-muted">A modern student and teacher portal with role-based dashboards, profile onboarding, and academic analytics.</p>
+            <span class="eyebrow mb-3">Institute operations platform</span>
+            <h1 class="display-4 fw-bold">A clearer way to run academic life.</h1>
+            <p class="lead text-muted">EduMind brings student records, teaching workflows, attendance, assessment, and useful AI guidance into one calm workspace.</p>
             <div class="d-flex flex-wrap gap-2 mt-4">
+        
                 {% if user.is_authenticated %}
+                
                     <a href="{% url 'home' %}" class="btn btn-primary btn-lg">Go to Dashboard</a>
+                
                 {% else %}
                     <a href="{% url 'login' %}" class="btn btn-primary btn-lg">Login</a>
                     <a href="{% url 'register' %}" class="btn btn-outline-primary btn-lg">Register</a>
@@ -19,40 +22,46 @@
             </div>
         </div>
         <div class="col-lg-6">
-            <div class="bg-white rounded-4 shadow-sm p-4">
+            <div class="landing-overview p-4 p-lg-5">
+                <div class="d-flex justify-content-between align-items-start mb-4">
+                    <div><span class="section-kicker">Workspace overview</span><h2 class="h4 mb-0 mt-2">Everything in its place</h2></div>
+                    <span class="status-badge"><span></span> Connected</span>
+                </div>
                 <div class="row row-cols-1 row-cols-sm-2 g-3">
                     <div class="col">
-                        <div class="card border-0 h-100">
+                        <div class="feature-tile h-100">
                             <div class="card-body">
-                                <h6 class="text-primary">Student Profiles</h6>
+                                <span class="tile-index">01</span><h6>Student Profiles</h6>
                                 <p class="text-muted">Manage student records, courses, and enrollment details.</p>
                             </div>
                         </div>
                     </div>
                     <div class="col">
-                        <div class="card border-0 h-100">
+                        <div class="feature-tile h-100">
                             <div class="card-body">
-                                <h6 class="text-primary">Teacher Dashboards</h6>
+                                <span class="tile-index">02</span><h6>Teacher Dashboards</h6>
                                 <p class="text-muted">Teacher views for courses, department insights, and alerts.</p>
                             </div>
                         </div>
                     </div>
                     <div class="col">
-                        <div class="card border-0 h-100">
+                        <div class="feature-tile h-100">
                             <div class="card-body">
-                                <h6 class="text-primary">Attendance</h6>
+                                <span class="tile-index">03</span><h6>Attendance</h6>
                                 <p class="text-muted">Track attendance and academic engagement in one place.</p>
                             </div>
                         </div>
                     </div>
                     <div class="col">
-                        <div class="card border-0 h-100">
+                        <div class="feature-tile h-100">
                             <div class="card-body">
-                                <h6 class="text-primary">AI Insights</h6>
+                                <span class="tile-index">04</span><h6>AI Insights</h6>
                                 <p class="text-muted">Performance summaries and notifications for students and teachers.</p>
                             </div>
                         </div>
                     </div>
+
+                   
                 </div>
             </div>
         </div>
@@ -71,6 +80,7 @@
             <a href="{% url 'enroll_student' %}" class="btn btn-outline-success">Enroll Students</a>
             <a href="{% url 'add_student' %}" class="btn btn-success">Add Student</a>
             <a href="{% url 'enrolled_student_list' %}" class="btn btn-primary">Enrolled Students</a>
+            <a href="{% url 'enrolled_student_list' %}" class="btn btn-outline-primary">Face Recognition</a>
             <a href="{% url 'admin_user_password_reset' %}" class="btn btn-warning">Manage Passwords</a>
         </div>
     </div>
@@ -94,54 +104,7 @@
                 <p class="display-6 mb-0">{{ admin_ai_insights.average_score }}%</p>
             </div>
         </div>
-        <div class="col-md-3">
-            <div class="card shadow-sm p-4 h-100">
-                <h6 class="text-uppercase text-muted">At-risk Students</h6>
-                <p class="display-6 mb-0">{{ admin_ai_insights.at_risk_count }}</p>
-            </div>
-        </div>
-    </div>
 
-    <div class="row g-4 mb-4">
-        <div class="col-lg-6">
-            <div class="card shadow-sm p-4 h-100">
-                <h5 class="mb-3">Risk by Department</h5>
-                {% if admin_ai_insights.risk_by_department %}
-                    <ul class="list-group list-group-flush">
-                        {% for department, count in admin_ai_insights.risk_by_department.items %}
-                            <li class="list-group-item d-flex justify-content-between align-items-center">
-                                <span>{{ department }}</span>
-                                <span class="badge bg-danger rounded-pill">{{ count }}</span>
-                            </li>
-                        {% endfor %}
-                    </ul>
-                {% else %}
-                    <p class="text-muted mb-0">No high-risk students by department.</p>
-                {% endif %}
-            </div>
-        </div>
-        <div class="col-lg-6">
-            <div class="card shadow-sm p-4 h-100">
-                <h5 class="mb-3">Top Risk Students</h5>
-                {% if admin_ai_insights.at_risk_students %}
-                    <ul class="list-group list-group-flush">
-                        {% for student in admin_ai_insights.at_risk_students %}
-                            <li class="list-group-item">
-                                <div class="d-flex justify-content-between">
-                                    <div>
-                                        <strong>{{ student.name }}</strong><br>
-                                        <small class="text-muted">{{ student.student_id }}</small>
-                                    </div>
-                                    <span class="badge bg-warning text-dark">{{ student.risk_level }}</span>
-                                </div>
-                            </li>
-                        {% endfor %}
-                    </ul>
-                {% else %}
-                    <p class="text-muted mb-0">No students currently identified as high risk.</p>
-                {% endif %}
-            </div>
-        </div>
     </div>
 
     <div class="card shadow-sm p-4 mb-4">
@@ -208,6 +171,7 @@
                         <td>{{ student.full_name }}</td>
                         <td>{{ student.department }}</td>
                         <td>
+                            <a href="{% url 'teacher_student_profile' student_id=student.id %}" class="btn btn-sm btn-outline-primary">Profile</a>
                             <a href="{% url 'edit_student' student.id %}" class="btn btn-sm btn-primary">Edit</a>
                             <a href="{% url 'delete_student' student.id %}" class="btn btn-sm btn-danger">Delete</a>
                         </td>

@@ -28,27 +28,55 @@
             </div>
             <div class="col-md-3">
                 <label class="form-label">Type</label>
-                <select name="submission_type" class="form-select">
+                <select name="submission_type" class="form-select" id="submission-type">
                     <option value="assignment">Assignment</option>
                     <option value="answer_sheet">Answer Sheet</option>
                 </select>
             </div>
-            <div class="col-md-3">
-                <label class="form-label">Assignment</label>
-                <select name="assignment_id" class="form-select">
-                    <option value="">Optional</option>
-                    {% for assignment in assignments %}
-                        <option value="{{ assignment.id }}">{{ assignment.course.code }} - {{ assignment.title }}</option>
-                    {% endfor %}
+            <div class="col-md-2" id="exam-term-field">
+                <label class="form-label">Exam term</label>
+                <select name="exam_type" class="form-select" id="exam-term">
+                    <option value="mid_term">Mid Term</option>
+                    <option value="final_term">Final Term</option>
                 </select>
+            </div>
+            <div class="col-md-3" id="exam-type-field">
+                <label class="form-label">Created exam</label>
+                <select name="exam_id" class="form-select">
+                    <option value="">Select exam</option>
+                    {% for exam in exams %}<option value="{{ exam.id }}" data-course-id="{{ exam.course_id }}" data-exam-type="{{ exam.exam_type }}" data-title="{{ exam.title }}" data-instructions="{{ exam.instructions }}" data-due-date="{% if exam.due_date %}{{ exam.due_date|date:'M j, Y' }}{% endif %}" data-file-url="{% if exam.file %}{{ exam.file.url }}{% endif %}">{{ exam.course.code }} - {{ exam.title }} ({{ exam.get_exam_type_display }})</option>{% endfor %}
+                </select>
+                {% if not exams %}<div class="form-text text-danger">No exam has been created for your courses yet.</div>{% endif %}
+                <div id="exam-details" class="alert alert-info mt-2 mb-0 py-2" hidden>
+                    <strong id="exam-details-title"></strong>
+                    <span id="exam-details-due-date"></span>
+                    <span id="exam-details-instructions" class="d-block"></span>
+                    <a id="exam-details-file" class="d-block" href="#" target="_blank" rel="noopener" hidden>View question paper</a>
+                    <small class="d-block mt-1">Accepted files: PDF, DOC, DOCX, JPG, JPEG.</small>
+                </div>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Created assignment</label>
+                <select name="assignment_id" class="form-select" id="assignment-select">
+                    <option value="">Select assignment</option>
+                    {% for assignment in assignments %}<option value="{{ assignment.id }}" data-course-id="{{ assignment.course_id }}" data-title="{{ assignment.title }}" data-description="{{ assignment.description }}" data-due-date="{{ assignment.due_date|date:'M j, Y' }}" data-file-url="{% if assignment.file %}{{ assignment.file.url }}{% endif %}">{{ assignment.course.code }} - {{ assignment.title }}</option>{% endfor %}
+                </select>
+                {% if not assignments %}<div class="form-text text-danger">No assignment has been created for your courses yet.</div>{% endif %}
+                <div id="assignment-details" class="alert alert-info mt-2 mb-0 py-2" hidden>
+                    <strong id="assignment-details-title"></strong>
+                    <span id="assignment-details-due-date"></span>
+                    <span id="assignment-details-description" class="d-block"></span>
+                    <a id="assignment-details-file" class="d-block" href="#" target="_blank" rel="noopener" hidden>View assignment attachment</a>
+                </div>
             </div>
             <div class="col-md-3">
                 <label class="form-label">Title</label>
-                <input type="text" name="title" class="form-control" placeholder="Assignment title" required>
+                <input type="text" name="title" id="submission-title" class="form-control" placeholder="Assignment title" required>
             </div>
             <div class="col-md-2">
                 <label class="form-label">File</label>
-                <input type="file" name="uploaded_file" class="form-control" required>
+                <input type="file" name="uploaded_file" class="form-control" accept=".pdf,.doc,.docx,.jpg,.jpeg" required>
+                <div class="form-text">Accepted files: PDF, DOC, DOCX, JPG, JPEG.</div>
             </div>
             <div class="col-12">
                 <button type="submit" class="btn btn-success">Upload Submission</button>
@@ -72,6 +100,7 @@
                         <th>Type</th>
                         <th>Title</th>
                         <th>Submitted On</th>
+                        <th>Mark</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -80,13 +109,14 @@
                         <tr>
                             <td>{{ submission.course.code }} - {{ submission.course.title }}</td>
                             <td>{{ submission.get_submission_type_display }}</td>
-                            <td>{{ submission.title }}</td>
+                            <td><a href="{% url 'submission_review' submission.id %}" target="_blank" rel="noopener">{{ submission.title }}</a></td>
                             <td>{{ submission.submitted_on }}</td>
+                            <td>{% if submission.assignment_mark %}<strong>{{ submission.assignment_mark.marks }}</strong>{% if submission.submission_type == 'answer_sheet' %}/100{% endif %}{% if submission.assignment_mark.is_correct is not None %} ({% if submission.assignment_mark.is_correct %}Right{% else %}Wrong{% endif %}){% endif %}<br><small>{{ submission.assignment_mark.feedback|default:"Marked by teacher" }}</small><br><a href="{% url 'submission_review' submission.id %}" target="_blank" rel="noopener">View checked paper</a>{% else %}<span class="text-muted">Pending review</span><br><a href="{% url 'submission_review' submission.id %}" target="_blank" rel="noopener">View submitted paper</a>{% endif %}</td>
                         </tr>
                         {% endfor %}
                     {% else %}
                         <tr>
-                            <td colspan="4" class="text-center text-muted">No submissions yet.</td>
+                            <td colspan="5" class="text-center text-muted">No submissions yet.</td>
                         </tr>
                     {% endif %}
                 </tbody>
@@ -94,4 +124,93 @@
         </div>
     </div>
 </div>
+<script>
+(function () {
+    const type = document.getElementById('submission-type');
+    const examTerm = document.getElementById('exam-term-field');
+    const examTermSelect = document.getElementById('exam-term');
+    const exam = document.getElementById('exam-type-field');
+    const course = document.querySelector('[name="course_id"]');
+    const examSelect = document.querySelector('[name="exam_id"]');
+    const assignmentSelect = document.getElementById('assignment-select');
+    const title = document.getElementById('submission-title');
+    const examDetails = document.getElementById('exam-details');
+    const examDetailsTitle = document.getElementById('exam-details-title');
+    const examDetailsDueDate = document.getElementById('exam-details-due-date');
+    const examDetailsInstructions = document.getElementById('exam-details-instructions');
+    const examDetailsFile = document.getElementById('exam-details-file');
+    const assignmentDetails = document.getElementById('assignment-details');
+    const assignmentDetailsTitle = document.getElementById('assignment-details-title');
+    const assignmentDetailsDueDate = document.getElementById('assignment-details-due-date');
+    const assignmentDetailsDescription = document.getElementById('assignment-details-description');
+    const assignmentDetailsFile = document.getElementById('assignment-details-file');
+    if (!type || !examTerm || !examTermSelect || !exam || !course || !examSelect || !assignmentSelect || !title || !examDetails || !assignmentDetails) return;
+    const examOptions = Array.from(examSelect.options).slice(1);
+    const assignmentOptions = Array.from(assignmentSelect.options).slice(1);
+    function refreshExams() {
+        const courseId = course.value;
+        const examType = examTermSelect.value;
+        examOptions.forEach(option => {
+            option.hidden = (Boolean(courseId) && option.dataset.courseId !== courseId)
+                || option.dataset.examType !== examType;
+        });
+        if (examSelect.selectedOptions[0] && examSelect.selectedOptions[0].hidden) examSelect.value = '';
+        const selected = examSelect.selectedOptions[0];
+        if (type.value === 'answer_sheet' && selected && selected.dataset.title) {
+            title.value = selected.dataset.title;
+            title.readOnly = true;
+            examDetailsTitle.textContent = selected.dataset.title;
+            examDetailsDueDate.textContent = selected.dataset.dueDate ? ` · Due ${selected.dataset.dueDate}` : '';
+            examDetailsInstructions.textContent = selected.dataset.instructions || 'No additional instructions provided.';
+            examDetailsFile.href = selected.dataset.fileUrl || '#';
+            examDetailsFile.hidden = !selected.dataset.fileUrl;
+            examDetails.hidden = false;
+        } else {
+            examDetails.hidden = true;
+            if (type.value === 'assignment') {
+            title.value = '';
+            title.readOnly = false;
+            }
+        }
+    }
+    function refreshAssignments() {
+        const courseId = course.value;
+        assignmentOptions.forEach(option => {
+            option.hidden = Boolean(courseId) && option.dataset.courseId !== courseId;
+        });
+        if (assignmentSelect.selectedOptions[0] && assignmentSelect.selectedOptions[0].hidden) assignmentSelect.value = '';
+        const selected = assignmentSelect.selectedOptions[0];
+        if (type.value === 'assignment' && selected && selected.dataset.title) {
+            title.value = selected.dataset.title;
+            title.readOnly = true;
+            assignmentDetailsTitle.textContent = selected.dataset.title;
+            assignmentDetailsDueDate.textContent = selected.dataset.dueDate ? ` · Due ${selected.dataset.dueDate}` : '';
+            assignmentDetailsDescription.textContent = selected.dataset.description || 'No additional instructions provided.';
+            assignmentDetailsFile.href = selected.dataset.fileUrl || '#';
+            assignmentDetailsFile.hidden = !selected.dataset.fileUrl;
+            assignmentDetails.hidden = false;
+        } else {
+            assignmentDetails.hidden = true;
+        }
+    }
+    function toggleExam() {
+        const answerSheet = type.value === 'answer_sheet';
+        examTerm.hidden = !answerSheet;
+        exam.hidden = !answerSheet;
+        assignmentSelect.closest('.col-md-3').hidden = answerSheet;
+        examTermSelect.required = answerSheet;
+        examSelect.required = answerSheet;
+        assignmentSelect.required = !answerSheet;
+        refreshExams();
+        refreshAssignments();
+    }
+    type.addEventListener('change', toggleExam);
+    examTermSelect.addEventListener('change', refreshExams);
+    course.addEventListener('change', refreshExams);
+    course.addEventListener('change', refreshAssignments);
+    examSelect.addEventListener('change', refreshExams);
+    assignmentSelect.addEventListener('change', refreshAssignments);
+    toggleExam();
+}());
+</script>
 {% endblock %}

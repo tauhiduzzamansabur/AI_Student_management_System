@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{# Student-facing result page; context is assembled by student_academic_report in accounts.views. #}
 
 {% block title %}Academic Report{% endblock %}
 
@@ -7,7 +8,7 @@
     <div class="d-flex justify-content-between align-items-center mb-4">
         <div>
             <h2 class="fw-bold mb-1">Academic Report</h2>
-            <p class="text-muted mb-0">See your attendance, course results, assignment marks, current semester performance, and CGPA summary.</p>
+            <p class="text-muted mb-0">Your current course results, SGPA, cumulative CGPA, attendance, and grades.</p>
         </div>
         <a href="{% url 'home' %}" class="btn btn-outline-secondary">Back to Dashboard</a>
     </div>
@@ -16,7 +17,8 @@
         <div class="col-md-4">
             <div class="card shadow-sm p-4 h-100">
                 <h6 class="text-uppercase text-muted">Current Semester Result</h6>
-                <p class="display-6 mb-0">{{ course_results|length }} courses</p>
+                <p class="display-6 mb-0">{{ active_period.get_term_display }} - {{ active_period.academic_year }}</p>
+                <small class="text-muted">{{ course_result_rows|length }}/{{ enrolled_courses|length }} courses</small>
             </div>
         </div>
         <div class="col-md-4">
@@ -27,8 +29,8 @@
         </div>
         <div class="col-md-4">
             <div class="card shadow-sm p-4 h-100">
-                <h6 class="text-uppercase text-muted">CGPA</h6>
-                <p class="display-6 mb-0">{{ cgpa }}</p>
+                <h6 class="text-uppercase text-muted">SGPA / 4.00</h6>
+                <p class="display-6 mb-0">{{ sgpa|floatformat:2 }}</p>
             </div>
         </div>
     </div>
@@ -62,36 +64,6 @@
     </div>
 
     <div class="card shadow-sm p-4 mb-4">
-        <h5 class="mb-3">Course Results</h5>
-        <div class="table-responsive">
-            <table class="table table-striped align-middle">
-                <thead>
-                    <tr>
-                        <th>Course</th>
-                        <th>Semester</th>
-                        <th>Marks</th>
-                        <th>Grade</th>
-                        <th>Remarks</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for result in course_results %}
-                    <tr>
-                        <td>{{ result.course.code }} - {{ result.course.title }}</td>
-                        <td>{{ result.semester }}</td>
-                        <td>{{ result.marks_obtained }}/{{ result.total_marks }}</td>
-                        <td>{{ result.grade_letter }}</td>
-                        <td>{{ result.remarks }}</td>
-                    </tr>
-                    {% empty %}
-                    <tr><td colspan="5" class="text-center text-muted">No course results yet.</td></tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-    </div>
-
-    <div class="card shadow-sm p-4 mb-4">
         <h5 class="mb-3">Exam Results</h5>
         <div class="table-responsive">
             <table class="table table-striped align-middle">
@@ -110,11 +82,11 @@
                         <td>{{ result.course.code }} - {{ result.course.title }}</td>
                         <td>{{ result.get_exam_type_display }}</td>
                         <td>{{ result.marks_obtained }}/{{ result.total_marks }}</td>
-                        <td>{{ result.grade_letter }}</td>
+                        <td>{{ result.marks_grade }}</td>
                         <td>{{ result.remarks }}</td>
                     </tr>
                     {% empty %}
-                    <tr><td colspan="5" class="text-center text-muted">No exam results yet.</td></tr>
+                    <tr><td colspan="6" class="text-center text-muted">No exam results yet.</td></tr>
                     {% endfor %}
                 </tbody>
             </table>
@@ -131,6 +103,8 @@
                         <th>Assignment</th>
                         <th>Score</th>
                         <th>Max Score</th>
+                        <th>Grade</th>
+                        <th>Feedback</th>
                         <th>Deadline</th>
                     </tr>
                 </thead>
@@ -141,9 +115,12 @@
                         <td>{{ grade.assignment_name }}</td>
                         <td>{{ grade.score }}</td>
                         <td>{{ grade.max_score }}</td>
+                        <td>{{ grade.grade_letter }}</td>
+                        <td>{% if grade.submission.assignment_mark %}{{ grade.submission.assignment_mark.feedback|default:"Marked by teacher" }}{% else %}<span class="text-muted">Recorded</span>{% endif %}</td>
                         <td>{{ grade.due_date }}</td>
+                    </tr>
                     {% empty %}
-                    <tr><td colspan="5" class="text-center text-muted">No assignment marks yet.</td></tr>
+                    <tr><td colspan="7" class="text-center text-muted">No assignment marks yet.</td></tr>
                     {% endfor %}
                 </tbody>
             </table>
@@ -173,6 +150,93 @@
                     {% empty %}
                     <tr><td colspan="4" class="text-center text-muted">No submitted files yet.</td></tr>
                     {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card shadow-sm p-4 mt-4">
+        <h5 class="mb-3">Academic History</h5>
+        <div class="table-responsive">
+            <table class="table table-striped align-middle mb-0">
+                <thead><tr><th>Academic Year</th><th>Semester</th><th>Courses</th><th>SGPA</th><th>CGPA</th></tr></thead>
+                <tbody>
+                    {% for period in semester_history %}
+                    <tr>
+                        <td>{{ period.academic_year }}</td>
+                        <td>{{ period.term }} · Semester {{ period.semester }}</td>
+                        <td>{{ period.course_count }}</td>
+                        <td>{{ period.sgpa|floatformat:2 }} / 4.00</td>
+                        <td>{{ period.cgpa|floatformat:2 }} / 4.00</td>
+                    </tr>
+                    {% empty %}<tr><td colspan="5" class="text-center text-muted">No academic history available yet.</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card shadow-sm p-4 mt-4">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <div>
+                <h5 class="mb-1">Course Results</h5>
+                <p class="text-muted mb-0">{{ active_period.get_term_display }} - {{ active_period.academic_year }} results for all enrolled courses.</p>
+            </div>
+            <div class="d-flex gap-2"><span class="badge bg-primary">SGPA {{ sgpa|floatformat:2 }} / 4.00</span><span class="badge bg-dark">CGPA {{ cgpa|floatformat:2 }} / 4.00</span></div>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-striped align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>Course</th>
+                        <th>Grade</th>
+                        <th>Total Marks Percentage</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in course_result_rows %}
+                    <tr>
+                        <td>{{ row.course.code }} - {{ row.course.title }}</td>
+                        {% if row.computed_grade %}
+                            <td>{{ row.computed_grade }}</td>
+                            <td>{{ row.computed_percentage|floatformat:2 }}%</td>
+                            <td><span class="text-success">Published</span></td>
+                        {% elif row.result and row.result.grade_letter %}
+                            <td>{{ row.result.grade_letter }}</td>
+                            <td>{{ row.result.percentage|floatformat:2 }}%</td>
+                            <td><span class="text-success">Published</span></td>
+                        {% else %}
+                            <td>Not assigned</td>
+                            <td>--</td>
+                            <td><span class="text-muted">Awaiting result</span></td>
+                        {% endif %}
+                    </tr>
+                    {% empty %}
+                    <tr><td colspan="4" class="text-center text-muted">No enrolled courses found.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="card shadow-sm p-4 mt-4">
+        <h5 class="mb-3">Marks & CGPA Grade Scale</h5>
+        <div class="table-responsive">
+            <table class="table table-sm table-borderless align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>Marks Range</th>
+                        <th>Grade</th>
+                        <th>CGPA Point</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr><td>80 - 100</td><td>A+</td><td>4.00</td></tr>
+                    <tr><td>70 - 79</td><td>A</td><td>3.70</td></tr>
+                    <tr><td>60 - 69</td><td>B</td><td>3.00</td></tr>
+                    <tr><td>50 - 59</td><td>C</td><td>2.50</td></tr>
+                    <tr><td>40 - 49</td><td>D</td><td>2.00</td></tr>
+                    <tr><td>0 - 39</td><td>F</td><td>0.00</td></tr>
                 </tbody>
             </table>
         </div>

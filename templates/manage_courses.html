@@ -41,6 +41,14 @@
                     {% endfor %}
                 </select>
             </div>
+            <div class="col-md-2">
+                <label class="form-label">Semester Start Date</label>
+                <input type="date" name="semester_start_date" class="form-control">
+            </div>
+            <div class="col-md-2">
+                <label class="form-label">Semester End Date</label>
+                <input type="date" name="semester_end_date" class="form-control">
+            </div>
             <div class="col-12">
                 <button type="submit" class="btn btn-success">Save Course</button>
             </div>
@@ -73,7 +81,7 @@
         <div class="table-responsive">
             <table id="coursesTable" class="table table-striped align-middle">
                 <thead>
-                    <tr><th>Code</th><th>Name</th><th>Department</th><th>Section</th><th>Assigned Teacher</th><th>Action</th></tr>
+                    <tr><th>Code</th><th>Name</th><th>Department</th><th>Section</th><th>Assigned Teacher</th><th>Semester Dates</th><th>Action</th></tr>
                 </thead>
                 <tbody>
                     {% for course in courses %}
@@ -83,6 +91,7 @@
                         <td>{{ course.department }}</td>
                         <td>{{ course.section|default:'-' }}</td>
                         <td>{% if course.teacher %}{{ course.teacher.full_name }}{% else %}<span class="text-muted">Unassigned</span>{% endif %}</td>
+                        <td>{% if course.semester_start_date and course.semester_end_date %}{{ course.semester_start_date }} - {{ course.semester_end_date }}{% else %}<span class="text-muted">Not set</span>{% endif %}</td>
                         <td>
                             {% if perms.accounts.change_course %}
                             <form method="post" class="d-flex gap-2 align-items-center flex-wrap">
@@ -94,6 +103,8 @@
                                     <option value="{{ teacher.id }}" {% if course.teacher and course.teacher.id == teacher.id %}selected{% endif %}>{{ teacher.full_name }}</option>
                                     {% endfor %}
                                 </select>
+                                <input type="date" name="semester_start_date_{{ course.id }}" value="{{ course.semester_start_date|date:'Y-m-d' }}" class="form-control form-control-sm" title="Semester starts">
+                                <input type="date" name="semester_end_date_{{ course.id }}" value="{{ course.semester_end_date|date:'Y-m-d' }}" class="form-control form-control-sm" title="Semester ends">
                                 <button type="submit" class="btn btn-sm btn-outline-primary">Assign</button>
                             </form>
                             <div class="mt-2">
@@ -113,7 +124,7 @@
                         </td>
                     </tr>
                     {% empty %}
-                    <tr><td colspan="6" class="text-center text-muted">No courses added yet.</td></tr>
+                    <tr><td colspan="7" class="text-center text-muted">No courses added yet.</td></tr>
                     {% endfor %}
                 </tbody>
             </table>

@@ -1,0 +1,31 @@
+{% extends 'base.html' %}
+
+{% block title %}Payment Processing{% endblock %}
+
+{% block content %}
+<div class="container processing-page">
+    <div class="processing-card">
+        <div class="processing-orbit"><span></span><div class="processing-lock">&#10003;</div></div>
+        <span class="processing-label">SECURE PAYMENT</span>
+        <h1>Your payment is processing</h1>
+        <p class="processing-copy">We are securely confirming your transaction. Please wait a moment and do not close this window.</p>
+        <div class="transaction-line"><span>Transaction ID</span><strong>{{ payment.transaction_id }}</strong></div>
+        <div class="transaction-line"><span>Amount</span><strong>BDT {{ payment.amount }}</strong></div>
+        <div class="processing-bar"><span></span></div>
+        <div class="processing-state"><i></i><span id="processing-message">Verifying payment details...</span></div>
+        <p class="small text-muted mt-4 mb-0">Your payment record will update automatically.</p>
+    </div>
+</div>
+<style>
+.processing-page { min-height:72vh; display:grid; place-items:center; }.processing-card { width:min(100%, 500px); padding:46px 42px; text-align:center; background:#fff; border:1px solid #dfe7f0; border-radius:10px; box-shadow:0 20px 50px rgba(26,59,95,.11); }.processing-orbit { width:78px; height:78px; margin:0 auto 22px; position:relative; display:grid; place-items:center; }.processing-orbit>span { position:absolute; inset:0; border:3px solid #dceeff; border-top-color:#2879c9; border-radius:50%; animation:orbitSpin 1.2s linear infinite; }.processing-lock { width:48px; height:48px; display:grid; place-items:center; border-radius:50%; color:#fff; background:#2879c9; font-size:1.3rem; }.processing-label { color:#6d8dab; font-size:.7rem; letter-spacing:.13em; font-weight:800; }.processing-card h1 { margin:10px 0 12px; font:800 1.5rem Manrope,sans-serif; letter-spacing:0; }.processing-copy { color:#708097; line-height:1.6; margin:0 auto 25px; max-width:390px; }.transaction-line { display:flex; justify-content:space-between; padding:12px 0; border-bottom:1px solid #edf1f5; color:#7a899c; font-size:.82rem; text-align:left; }.transaction-line strong { color:#314964; font-size:.82rem; }.processing-bar { height:5px; overflow:hidden; margin-top:25px; background:#edf2f7; border-radius:99px; }.processing-bar span { display:block; width:35%; height:100%; background:#2879c9; border-radius:99px; animation:processingMove 1.5s ease-in-out infinite; }.processing-state { display:flex; justify-content:center; align-items:center; gap:8px; margin-top:16px; color:#65778e; font-size:.82rem; }.processing-state i { width:8px; height:8px; background:#37a578; border-radius:50%; animation:statePulse 1.2s infinite; }@keyframes orbitSpin { to { transform:rotate(360deg); } }@keyframes processingMove { 0% { margin-left:-35%; } 100% { margin-left:100%; } }@keyframes statePulse { 50% { box-shadow:0 0 0 6px rgba(55,165,120,.08); } }
+</style>
+<script>
+(function () {
+    var messages = ['Verifying payment details...', 'Updating institute records...', 'Almost complete...'];
+    var index = 0;
+    var message = document.getElementById('processing-message');
+    setInterval(function () { index = (index + 1) % messages.length; message.textContent = messages[index]; }, 850);
+    setTimeout(function () { window.location.href = '{% url "student_payment" %}'; }, 2800);
+}());
+</script>
+{% endblock %}

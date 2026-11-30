@@ -43,6 +43,10 @@
             </div>
 
             <div class="col-12 mt-3">
+                <div class="period-banner">Enrollment period is controlled by administration: <strong>{{ active_period.academic_year }} - {{ active_period.get_term_display }} {{ active_period.semester }}</strong></div>
+            </div>
+
+            <div class="col-12 mt-3">
                 <button type="submit" class="btn btn-success">Save Enrollment</button>
             </div>
         </form>

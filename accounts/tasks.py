@@ -1,3 +1,5 @@
+# Background task boundary for large CSV course imports. Progress is stored in
+# cache and displayed by the import status pages.
 try:
     from celery import shared_task
 except ImportError:

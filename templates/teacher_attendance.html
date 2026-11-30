@@ -37,10 +37,53 @@
                 <label class="form-label">Attendance Date</label>
                 <input type="date" name="date" class="form-control" required>
             </div>
+            <div class="col-md-3">
+                <label class="form-label">Live window starts</label>
+                <input type="datetime-local" name="scheduled_start" class="form-control">
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">Live window ends</label>
+                <input type="datetime-local" name="scheduled_end" class="form-control">
+            </div>
             <div class="col-md-2">
                 <button type="submit" name="action" value="load" class="btn btn-primary w-100">Load Students</button>
             </div>
+            <div class="col-md-2">
+                <button type="submit" name="action" value="start_session" class="btn btn-outline-success w-100">Start Attendance</button>
+            </div>
         </form>
+    </div>
+
+    {% if active_sessions %}
+    <div class="card shadow-sm p-4 mb-4">
+        <h5>Active Attendance Sessions</h5>
+        <ul>
+            {% for s in active_sessions %}
+            <li>
+                {{ s.session_id }} — {{ s.course.code }}
+                <a href="{% url 'teacher_attendance_live' s.session_id %}" class="btn btn-sm btn-primary ms-2">Open Live Dashboard</a>
+            </li>
+            {% endfor %}
+        </ul>
+    </div>
+    {% endif %}
+
+    <div class="card shadow-sm p-4 mb-4">
+        <h5>Configured attendance windows</h5>
+        <div class="table-responsive">
+            <table class="table align-middle mb-0">
+                <thead><tr><th>Course</th><th>Window</th><th>Live status</th></tr></thead>
+                <tbody>
+                    {% for course in courses %}
+                    <tr>
+                        <td>{{ course.code }} - {{ course.title }}</td>
+                        <td>{% if course.attendance_start_time and course.attendance_end_time %}{{ course.attendance_start_time|time:'H:i' }} - {{ course.attendance_end_time|time:'H:i' }}{% else %}<span class="text-muted">Not configured by admin</span>{% endif %}</td>
+                        <td>{% if course.id in active_course_ids %}<span class="status-present">Live</span>{% else %}<span class="text-muted">Waiting</span>{% endif %}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
     </div>
 
     {% if selected_course and students %}

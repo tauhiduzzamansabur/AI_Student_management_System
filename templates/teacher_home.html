@@ -14,8 +14,8 @@
                     <a href="#courses" class="btn btn-outline-primary btn-sm">Courses</a>
                     <a href="{% url 'teacher_attendance' %}" class="btn btn-outline-primary btn-sm">Attendance</a>
                     <a href="{% url 'teacher_results' %}" class="btn btn-outline-primary btn-sm">Results</a>
-                    <a href="{% url 'teacher_assignments' %}" class="btn btn-outline-primary btn-sm">Assignments</a>
-                    <a href="{% url 'teacher_exams' %}" class="btn btn-outline-primary btn-sm">Exams</a>
+                    <a href="{% url 'teacher_assignments' %}" class="btn btn-outline-primary btn-sm">Create Assignments</a>
+                    <a href="{% url 'teacher_exams' %}" class="btn btn-outline-primary btn-sm">Create Exams</a>
                     <a href="#profile" class="btn btn-outline-primary btn-sm">Profile</a>
                 </div>
             </div>
@@ -50,31 +50,18 @@
                 </div>
             </div>
 
-            <div class="row g-4 mb-4">
-                <div class="col-md-3">
-                    <div class="card shadow-sm p-4 h-100">
-                        <h6 class="text-uppercase text-muted">Students in Classes</h6>
-                        <p class="display-6 mb-0">{{ ai_insights.student_count }}</p>
+            <div class="row g-3 mb-4">
+                {% for course in ai_insights.course_summary %}
+                    <div class="col-md-6 col-xl-4">
+                        <div class="card shadow-sm p-3 h-100 course-performance-card">
+                            <div class="d-flex justify-content-between"><strong>{{ course.code }}</strong><span class="small text-muted">{{ course.students }} students</span></div>
+                            <div class="small text-muted mb-2">{{ course.title }}</div>
+                            <div class="small">Attendance: {% if course.attendance != None %}{{ course.attendance }}%{% else %}Not recorded{% endif %}</div>
+                            <div class="small">Missing submissions: {{ course.missing_assignments }}</div>
+                            {% if course.low_assignments %}<div class="small text-danger mt-2">Low marks: {{ course.low_assignments|join:", " }}</div>{% endif %}
+                        </div>
                     </div>
-                </div>
-                <div class="col-md-3">
-                    <div class="card shadow-sm p-4 h-100">
-                        <h6 class="text-uppercase text-muted">Avg Attendance</h6>
-                        <p class="display-6 mb-0">{{ ai_insights.average_attendance }}%</p>
-                    </div>
-                </div>
-                <div class="col-md-3">
-                    <div class="card shadow-sm p-4 h-100">
-                        <h6 class="text-uppercase text-muted">Avg Score</h6>
-                        <p class="display-6 mb-0">{{ ai_insights.average_score }}%</p>
-                    </div>
-                </div>
-                <div class="col-md-3">
-                    <div class="card shadow-sm p-4 h-100">
-                        <h6 class="text-uppercase text-muted">At-risk Students</h6>
-                        <p class="display-6 mb-0">{{ ai_insights.at_risk_count }}</p>
-                    </div>
-                </div>
+                {% endfor %}
             </div>
 
             <div class="row g-4 mb-4">
@@ -87,15 +74,15 @@
                                     <tr>
                                         <th>Name</th>
                                         <th>Student ID</th>
-                                        <th>Predicted GPA</th>
+                                        <th>CGPA / 4.00</th>
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {% for student in ai_insights.top_students %}
                                         <tr>
-                                            <td>{{ student.name }}</td>
+                                            <td><a href="{% url 'teacher_student_profile' student_id=student.id %}" class="student-link">{{ student.name }}</a></td>
                                             <td>{{ student.student_id }}</td>
-                                            <td>{{ student.predicted_gpa }}</td>
+                                            <td>{{ student.predicted_cgpa|floatformat:2 }}</td>
                                         </tr>
                                     {% empty %}
                                         <tr>
@@ -107,31 +94,29 @@
                         </div>
                     </div>
                 </div>
-                <div class="col-lg-4">
-                    <div class="card shadow-sm p-4">
-                        <h5 class="mb-3">At-risk Students</h5>
-                        {% if ai_insights.at_risk_students %}
-                            <ul class="list-group list-group-flush">
-                                {% for student in ai_insights.at_risk_students %}
-                                    <li class="list-group-item px-0 py-3">
-                                        <div class="d-flex justify-content-between align-items-center">
-                                            <div>
-                                                <strong>{{ student.name }}</strong><br>
-                                                <small class="text-muted">GPA {{ student.predicted_gpa }}</small>
-                                            </div>
-                                            <span class="badge bg-warning text-dark">{{ student.risk_level }}</span>
-                                        </div>
-                                    </li>
-                                {% endfor %}
-                            </ul>
-                        {% else %}
-                            <p class="text-muted mb-0">No at-risk students in your assigned courses.</p>
-                        {% endif %}
-                    </div>
-                </div>
             </div>
 
             <div class="row g-4">
+                <div class="col-12">
+                    <div class="card shadow-sm p-4" id="pending-work">
+                        <h5 class="mb-3">Students with pending submissions</h5>
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle mb-0">
+                                <thead><tr><th>Student</th><th>Course</th><th>Work</th><th>Action</th></tr></thead>
+                                <tbody>
+                                    {% for pending in pending_work %}
+                                    <tr>
+                                        <td>{{ pending.student.full_name }}<br><small class="text-muted">{{ pending.student.student_id }}</small></td>
+                                        <td>{{ pending.course.code }}</td>
+                                        <td>{{ pending.item.title }}{% if pending.kind == 'exam' %} ({{ pending.item.get_exam_type_display }}){% endif %}</td>
+                                        <td><form method="post" action="{% url 'send_teacher_notification' %}">{% csrf_token %}<input type="hidden" name="course_id" value="{{ pending.course.id }}"><input type="hidden" name="student_id" value="{{ pending.student.id }}">{% if pending.kind == 'assignment' %}<input type="hidden" name="assignment_id" value="{{ pending.item.id }}">{% else %}<input type="hidden" name="exam_id" value="{{ pending.item.id }}">{% endif %}<button class="btn btn-sm btn-warning" type="submit">Send alert</button></form></td>
+                                    </tr>
+                                    {% empty %}<tr><td colspan="4" class="text-center text-muted">No pending submissions.</td></tr>{% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
                 <div class="col-lg-8">
                     <div class="card shadow-sm p-4" id="courses">
                         <h5 class="mb-3">Courses</h5>
@@ -172,7 +157,7 @@
                     </div>
                     <div class="card shadow-sm p-4">
                         <h5>Notifications</h5>
-                        <p class="text-muted">No new alerts.</p>
+                        {% for notification in teacher_notifications %}<p class="small mb-2">{{ notification.student.full_name }} · {{ notification.course.code }}<br>{{ notification.message }}</p>{% empty %}<p class="text-muted">No alerts sent yet.</p>{% endfor %}
                     </div>
                 </div>
             </div>

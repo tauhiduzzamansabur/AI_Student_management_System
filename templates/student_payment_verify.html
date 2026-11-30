@@ -1,0 +1,27 @@
+{% extends 'base.html' %}
+
+{% block title %}Verify Mobile Payment{% endblock %}
+
+{% block content %}
+<div class="container py-5 otp-page">
+    <div class="otp-card">
+        <div class="otp-icon">&#10003;</div>
+        <span class="demo-label">SANDBOX DEMO OTP</span>
+        <h1>Verify mobile banking payment</h1>
+        <p class="text-muted">A verification code would be sent to the wallet's registered number.</p>
+        <div class="masked-number">{{ phone|slice:':3' }}****{{ phone|slice:'-3:' }}</div>
+        <div class="demo-code"><span>Demo OTP</span><strong>{{ demo_otp }}</strong></div>
+        <form method="post">
+            {% csrf_token %}
+            <label for="otp" class="form-label fw-semibold">Enter OTP</label>
+            <input id="otp" name="otp" class="form-control form-control-lg text-center otp-input" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" placeholder="------" autocomplete="one-time-code" required autofocus>
+            <button class="btn btn-primary btn-lg w-100 mt-4" type="submit">Verify & complete payment</button>
+        </form>
+        <p class="small text-muted mt-3 mb-0">This is a local sandbox demonstration. No SMS is sent and no PIN is stored.</p>
+        <a class="small d-block mt-3" href="{% url 'student_payment' %}">Cancel payment</a>
+    </div>
+</div>
+<style>
+.otp-page { min-height: 65vh; display:grid; place-items:center; }.otp-card { width:min(100%, 440px); background:#fff; border:1px solid #dfe6ef; border-radius:8px; padding:34px; text-align:center; box-shadow:0 16px 35px rgba(26,59,95,.09); }.otp-icon { width:48px; height:48px; margin:0 auto 15px; display:grid; place-items:center; border-radius:50%; background:#e4f7ed; color:#168153; font-size:1.5rem; }.demo-label { color:#c17b00; font-size:.7rem; letter-spacing:.1em; font-weight:800; }.otp-card h1 { font:800 1.35rem Manrope,sans-serif; letter-spacing:0; margin:9px 0; }.masked-number { color:#40536b; font-weight:700; margin:15px 0; }.demo-code { background:#fff7df; border:1px dashed #e1b84b; border-radius:6px; padding:10px; margin:16px 0 20px; }.demo-code span { display:block; color:#916e19; font-size:.72rem; text-transform:uppercase; letter-spacing:.08em; }.demo-code strong { color:#815b00; font-size:1.45rem; letter-spacing:.2em; }.otp-input { letter-spacing:.45em; font-weight:800; }.otp-input::placeholder { letter-spacing:.45em; }
+</style>
+{% endblock %}

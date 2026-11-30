@@ -1,0 +1,49 @@
+{% extends 'base.html' %}
+{# Live room UI: WebRTC controls and browser MediaRecorder upload to the recording endpoint. #}
+{% block title %}{{ online_class.title }}{% endblock %}
+{% block content %}
+<div class="container py-4">
+  <div class="meeting-header"><div><span class="meeting-kicker">Live classroom</span><h2 class="mb-1">{{ online_class.title }}</h2><p class="text-muted mb-0">{{ online_class.course.code }} - {{ online_class.course.title }}</p></div><div class="d-flex align-items-center gap-2">{% if online_class.is_live %}<span class="meeting-live"><span></span>Live</span>{% endif %}<a href="{% url 'online_classes' %}" class="btn btn-outline-secondary">Back</a></div></div>
+  {% if role == 'teacher' %}<form method="post" class="meeting-action">{% csrf_token %}<button name="action" value="{% if online_class.is_live %}end{% else %}start{% endif %}" class="btn {% if online_class.is_live %}btn-danger{% else %}btn-success{% endif %}" {% if not online_class.is_live and not within_schedule %}disabled{% endif %}>{% if online_class.is_live %}End class{% else %}Start class{% endif %}</button></form>{% endif %}
+  <div id="class-status" class="meeting-status {% if class_access %}meeting-status-open{% endif %}">{% if not within_schedule %}Camera and class access will open at {{ online_class.scheduled_start|date:'M d, Y H:i' }} and close at {{ online_class.scheduled_end|date:'H:i' }}.{% elif not online_class.is_live %}The teacher has not started this class yet.{% else %}Class access is open.{% endif %}</div>
+  <section class="meeting-stage" aria-label="Online class video meeting">
+    <div class="meeting-video meeting-video-remote"><video id="remote-video" autoplay playsinline></video><span class="meeting-name">{% if role == 'teacher' %}Student{% else %}Teacher{% endif %}</span></div>
+    <div class="meeting-video meeting-video-local"><video id="local-video" autoplay muted playsinline></video><span class="meeting-name">You</span></div>
+  </section>
+  {% if class_access %}<div class="meeting-controls" aria-label="Meeting controls"><button id="toggle-mute" type="button" class="meeting-control"><span class="control-symbol">MIC</span><span class="control-label">Mute</span></button><button id="toggle-camera" type="button" class="meeting-control"><span class="control-symbol">CAM</span><span class="control-label">Camera</span></button><button id="share-screen" type="button" class="meeting-control"><span class="control-symbol">SHARE</span><span class="control-label">Share screen</span></button></div>{% endif %}
+  {% if role == 'teacher' %}<div class="meeting-recording"><button id="record" type="button" class="btn btn-outline-primary" disabled>Start recording</button><span id="record-status" class="ms-2 text-muted"></span></div>{% endif %}
+</div>
+<script>
+(async function () {
+  const status = document.getElementById('class-status');
+  const localVideo = document.getElementById('local-video');
+  const remoteVideo = document.getElementById('remote-video');
+  const meeting = '{{ online_class.meeting_id }}';
+  const start = new Date('{{ online_class.scheduled_start|date:"c" }}');
+  const end = new Date('{{ online_class.scheduled_end|date:"c" }}');
+  const role = '{{ role }}';
+  const classAccess = {{ class_access|yesno:'true,false' }};
+  let stream;
+  try {
+    if (!classAccess || new Date() < start || new Date() > end) return;
+    stream = await navigator.mediaDevices.getUserMedia({video: true, audio: true});
+    localVideo.srcObject = stream; status.textContent = 'Camera and microphone are connected.';
+    const socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/online-classes/' + meeting + '/');
+    const peer = new RTCPeerConnection();
+    stream.getTracks().forEach(track => peer.addTrack(track, stream));
+    const muteButton = document.getElementById('toggle-mute');
+    const cameraButton = document.getElementById('toggle-camera');
+    if (muteButton) { muteButton.onclick = () => { const audioTrack = stream.getAudioTracks()[0]; if (!audioTrack) return; audioTrack.enabled = !audioTrack.enabled; muteButton.classList.toggle('is-off', !audioTrack.enabled); muteButton.querySelector('.control-label').textContent = audioTrack.enabled ? 'Mute' : 'Unmute'; }; }
+    if (cameraButton) { cameraButton.onclick = () => { const videoTrack = stream.getVideoTracks()[0]; if (!videoTrack) return; videoTrack.enabled = !videoTrack.enabled; cameraButton.classList.toggle('is-off', !videoTrack.enabled); cameraButton.querySelector('.control-label').textContent = videoTrack.enabled ? 'Camera' : 'Camera off'; }; }
+    const screenButton = document.getElementById('share-screen');
+    if (screenButton) { screenButton.onclick = async () => { try { const screen = await navigator.mediaDevices.getDisplayMedia({video: true}); const sender = peer.getSenders().find(item => item.track && item.track.kind === 'video'); if (sender) await sender.replaceTrack(screen.getVideoTracks()[0]); localVideo.srcObject = new MediaStream([screen.getVideoTracks()[0]]); screenButton.classList.add('is-off'); screenButton.querySelector('.control-label').textContent = 'Stop sharing'; screen.getVideoTracks()[0].onended = async () => { const cameraTrack = stream.getVideoTracks()[0]; if (sender) await sender.replaceTrack(cameraTrack); localVideo.srcObject = stream; screenButton.classList.remove('is-off'); screenButton.querySelector('.control-label').textContent = 'Share screen'; }; } catch (error) { status.textContent = 'Screen sharing was cancelled or unavailable.'; } }; }
+    peer.ontrack = event => { remoteVideo.srcObject = event.streams[0]; };
+    peer.onicecandidate = event => { if (event.candidate) socket.send(JSON.stringify({type:'ice', candidate:event.candidate})); };
+    socket.onmessage = async event => { const data = JSON.parse(event.data); if (data.type === 'offer' && role === 'student') { await peer.setRemoteDescription(data.offer); await peer.setLocalDescription(await peer.createAnswer()); socket.send(JSON.stringify({type:'answer', answer:peer.localDescription})); } else if (data.type === 'answer' && role === 'teacher') { await peer.setRemoteDescription(data.answer); } else if (data.type === 'ice' && data.candidate) { await peer.addIceCandidate(data.candidate); } };
+    socket.onopen = async () => { if (role === 'teacher') { await peer.setLocalDescription(await peer.createOffer()); socket.send(JSON.stringify({type:'offer', offer:peer.localDescription})); } };
+    const recordButton = document.getElementById('record');
+    if (recordButton) { recordButton.disabled = false; let recorder; let chunks = []; recordButton.onclick = async () => { if (!recorder || recorder.state === 'inactive') { chunks = []; recorder = new MediaRecorder(stream); recorder.ondataavailable = e => chunks.push(e.data); recorder.onstop = async () => { const form = new FormData(); form.append('recording', new Blob(chunks, {type:'video/webm'}), 'class-recording.webm'); const response = await fetch('{% url "online_class_recording" online_class.id %}', {method:'POST', body:form, headers:{'X-CSRFToken':document.cookie.match('(^|;) ?csrftoken=([^;]*)(;|$)')?.[2] || ''}}); document.getElementById('record-status').textContent = response.ok ? 'Recording saved.' : 'Recording upload failed.'; }; recorder.start(); recordButton.textContent = 'Stop recording'; } else { recorder.stop(); recordButton.textContent = 'Start recording'; } }; }
+  } catch (error) { status.className = 'alert alert-danger'; status.textContent = 'Camera or microphone permission was denied.'; }
+}());
+</script>
+{% endblock %}

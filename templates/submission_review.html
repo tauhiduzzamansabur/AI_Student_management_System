@@ -1,0 +1,105 @@
+{% extends 'base.html' %}
+{% block title %}Review {{ submission.title }}{% endblock %}
+{% block content %}
+<div class="container py-4">
+    <div class="d-flex justify-content-between align-items-start gap-3 mb-4">
+        <div>
+            <h2>{{ submission.title }}</h2>
+            <p class="text-muted mb-0">{{ submission.course.code }} - {{ submission.course.title }} · {{ submission.get_submission_type_display }} · {{ submission.student.full_name }}</p>
+        </div>
+        <a href="{% if viewer_role == 'teacher' %}{% url 'teacher_assignments' %}{% else %}{% url 'student_submissions' %}{% endif %}" class="btn btn-outline-secondary">Back</a>
+    </div>
+    <div class="row g-4">
+        <div class="col-lg-8">
+            <div class="card p-3">
+                <h5 class="mb-3">Submitted paper</h5>
+                {% if viewer_role == 'teacher' %}<div class="alert alert-info py-2">Draw on each paper page below, then save the drawing for the student.</div>{% endif %}
+                {% if file_exists %}
+                    {% with file_url=submission.uploaded_file.url %}
+                    <div id="paper-stage" data-file-url="{{ file_url }}">
+                        <div id="paper-loading" class="alert alert-info">Loading paper pages...</div>
+                        <div id="pdf-pages"></div>
+                        <div id="paper-fallback" hidden>
+                            <iframe src="{{ file_url }}" title="{{ submission.title }}" class="w-100 border rounded" style="height: 70vh;" allowfullscreen></iframe>
+                            {% if viewer_role == 'teacher' %}<p class="small text-muted mt-2">This file is not a PDF. Upload the paper as PDF to draw on each page.</p>{% endif %}
+                        </div>
+                        <a href="{{ file_url }}" target="_blank" rel="noopener" class="btn btn-outline-secondary mt-3">Open original file separately</a>
+                    </div>
+                    {% endwith %}
+                {% else %}
+                    <div class="alert alert-danger">The uploaded paper file is missing from storage. Ask the student to submit the paper again before reviewing it.</div>
+                {% endif %}
+                {% if viewer_role == 'teacher' and file_exists %}
+                    <div class="d-flex gap-2 mt-3">
+                        <button type="button" id="clear-paper-drawing" class="btn btn-outline-secondary">Clear drawing</button>
+                        <button type="button" id="save-paper-drawing" class="btn btn-primary">Save drawing for student</button>
+                        <span id="drawing-status" class="align-self-center text-muted"></span>
+                    </div>
+                    <form id="drawing-form" hidden>{% csrf_token %}</form>
+                {% endif %}
+            </div>
+        </div>
+        <div class="col-lg-4">
+            <div class="card p-4">
+                <h5>Teacher review</h5>
+                {% if submission.assignment_mark %}
+                    <p class="mb-2"><strong>Marks:</strong> {{ submission.assignment_mark.marks }}</p>
+                    <p class="mb-2"><strong>Result:</strong> {% if submission.assignment_mark.is_correct is None %}Reviewed{% elif submission.assignment_mark.is_correct %}Right{% else %}Wrong{% endif %}</p>
+                    <p class="mb-2"><strong>Checked:</strong> {{ submission.assignment_mark.checked_at }}</p>
+                    <div class="border rounded p-3 bg-light"><strong>Feedback</strong><br>{{ submission.assignment_mark.feedback|default:'No feedback provided.' }}</div>
+                {% else %}<p class="text-muted mb-0">This paper is waiting for teacher review.</p>{% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+(function () {
+    const stage = document.getElementById('paper-stage');
+    const pages = document.getElementById('pdf-pages');
+    const fallback = document.getElementById('paper-fallback');
+    const loading = document.getElementById('paper-loading');
+    if (!stage || !pages) return;
+    const editable = {% if viewer_role == 'teacher' %}true{% else %}false{% endif %};
+    let strokes = {{ drawing.strokes|default:'[]'|safe }};
+    if (Array.isArray(strokes) && strokes.length && Array.isArray(strokes[0])) strokes = strokes.map(points => ({page: 1, points: points}));
+    if (!Array.isArray(strokes)) strokes = [];
+    function draw(canvas, pageNumber) {
+        const context = canvas.getContext('2d'); context.clearRect(0, 0, canvas.width, canvas.height);
+        context.strokeStyle = '#d62828'; context.lineWidth = 3; context.lineCap = 'round'; context.lineJoin = 'round';
+        strokes.filter(stroke => stroke.page === pageNumber).forEach(stroke => { if (!stroke.points.length) return; context.beginPath(); context.moveTo(stroke.points[0].x * canvas.width, stroke.points[0].y * canvas.height); stroke.points.slice(1).forEach(point => context.lineTo(point.x * canvas.width, point.y * canvas.height)); context.stroke(); });
+    }
+    function addDrawing(canvas, pageNumber) {
+        if (!editable) return;
+        let activeStroke = null; canvas.style.cursor = 'crosshair'; canvas.style.touchAction = 'none';
+        const point = event => { const rect = canvas.getBoundingClientRect(); return {x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)), y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height))}; };
+        canvas.addEventListener('pointerdown', event => { canvas.setPointerCapture(event.pointerId); activeStroke = {page: pageNumber, points: [point(event)]}; strokes.push(activeStroke); draw(canvas, pageNumber); });
+        canvas.addEventListener('pointermove', event => { if (activeStroke) { activeStroke.points.push(point(event)); draw(canvas, pageNumber); } });
+        canvas.addEventListener('pointerup', () => { activeStroke = null; });
+    }
+    function saveDrawing() {
+        const form = new FormData(document.getElementById('drawing-form')); form.append('action', 'save_drawing'); form.append('strokes', JSON.stringify(strokes));
+        fetch(window.location.pathname, {method: 'POST', body: form, credentials: 'same-origin'}).then(response => response.json()).then(data => { document.getElementById('drawing-status').textContent = data.message || 'Unable to save drawing.'; });
+    }
+    function showFallback() { loading.hidden = true; pages.hidden = true; fallback.hidden = false; }
+    async function render() {
+        const url = stage.dataset.fileUrl;
+        if (!url.toLowerCase().split('?')[0].endsWith('.pdf') || !window.pdfjsLib) { showFallback(); return; }
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        const pdf = await window.pdfjsLib.getDocument(url).promise; loading.hidden = true;
+        for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+            const page = await pdf.getPage(pageNumber); const viewport = page.getViewport({scale: 1.35});
+            const wrapper = document.createElement('div'); wrapper.className = 'position-relative mb-4 border bg-white shadow-sm';
+            const paper = document.createElement('canvas'); paper.width = viewport.width; paper.height = viewport.height; paper.className = 'w-100 h-auto d-block';
+            const drawing = document.createElement('canvas'); drawing.width = viewport.width; drawing.height = viewport.height; drawing.className = 'position-absolute top-0 start-0 w-100 h-100'; drawing.style.pointerEvents = editable ? 'auto' : 'none';
+            wrapper.append(paper, drawing); pages.appendChild(wrapper); await page.render({canvasContext: paper.getContext('2d'), viewport: viewport}).promise; draw(drawing, pageNumber); addDrawing(drawing, pageNumber);
+        }
+        if (editable) {
+            document.getElementById('clear-paper-drawing').addEventListener('click', () => { strokes = []; document.querySelectorAll('#pdf-pages canvas:nth-child(2)').forEach((canvas, index) => draw(canvas, index + 1)); });
+            document.getElementById('save-paper-drawing').addEventListener('click', saveDrawing);
+        }
+    }
+    render().catch(showFallback);
+}());
+</script>
+{% endblock %}

@@ -1,0 +1,45 @@
+{% extends 'base.html' %}
+{% block content %}
+<h2>Face Match Logs</h2>
+<table class="table table-sm table-striped">
+  <thead>
+    <tr>
+      <th>Time</th>
+      <th>Student</th>
+      <th>Session</th>
+      <th>Distance</th>
+      <th>Matched</th>
+      <th>Backend</th>
+      <th>Image</th>
+      <th>Actions</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for log in logs %}
+    <tr>
+      <td>{{ log.attempted_at }}</td>
+      <td>{% if log.student %}{{ log.student.full_name }} ({{ log.student.student_id }}){% else %}Unknown{% endif %}</td>
+      <td>{% if log.session %}{{ log.session.session_id }}{% else %}-{% endif %}</td>
+      <td>{{ log.distance }}</td>
+      <td>{{ log.matched }}</td>
+      <td>{{ log.backend }}</td>
+      <td>
+        {% if log.candidate_image %}
+          <a href="{{ log.candidate_image.url }}" target="_blank">View</a>
+        {% else %}
+          -
+        {% endif %}
+      </td>
+      <td>
+        <form method="post" action="{% url 'resolve_face_match_log' log.id %}">
+          {% csrf_token %}
+          <button name="action" value="toggle_matched" class="btn btn-sm btn-secondary">Toggle Matched</button>
+          <button name="mark_present" value="1" class="btn btn-sm btn-success">Mark Present</button>
+          <button name="mark_present" value="0" class="btn btn-sm btn-danger">Mark Absent</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}
